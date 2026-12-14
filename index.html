@@ -437,6 +437,123 @@ oc get llmbatchgateway             # Ready, AsyncProcessorAvailable, ...</pre>
 </div></footer>
 
 <script>
+{
+const $=id=>document.getElementById(id),val=id=>+$(id).value;
+const feats=[
+["OpenAI schema parity","Same /v1/batches and /v1/files endpoints, request format and job states, so existing clients work unchanged."],
+["One database","PostgreSQL holds jobs, the priority queue and the async request and result queues. No Redis to run; files go to S3, GCS or a filesystem."],
+["Gated dispatch","llm-d-async checks a gate on every queue before it sends work, from Prometheus budgets to direct pod scrapes and quotas."],
+["Model-aware scheduling","Requests are grouped by model and system-prompt hash, so the KV cache stays warm and prefill is not rebuilt."],
+["Resumable jobs","Each result is checkpointed to object storage, and a lease in PostgreSQL hands a job to a new pod after a crash."],
+["Production hardening","TLS and mTLS to the router, non-root pods with a read-only filesystem, per-tenant isolation, Prometheus metrics and OpenTelemetry traces."]];
+$('feat').innerHTML=feats.map(f=>`<div class="card"><h3>${f[0]}</h3><p>${f[1]}</p></div>`).join('');
+
+const gates=[
+['constant','budget','Always open. Useful for tests or a dedicated pool.'],
+['prometheus-budget','budget','Budget D from EPP or vLLM metrics; sends max_SYS × (D − baseline).'],
+['prometheus-saturation','budget','Closes when a pool saturation metric reaches a threshold.'],
+['prometheus-query','budget','Your own PromQL expression, clamped to 0 to 1.'],
+['endpoint-scrape','budget','Reads a pod /metrics page directly. No Prometheus needed.'],
+['inference-pool-ready','budget','Holds requests while the pool has too few ready endpoints.'],
+['local-max-concurrency','admission','Caps in-flight requests per queue or pool, in memory.'],
+['sql-quota','admission','Per-user rate or concurrency quota counted in PostgreSQL.'],
+['tier-priority-admission','admission','Parks or sheds by saturation, tier and reserved or overflow.'],
+['composite','combinator','Smallest budget of several gates, all-or-nothing quotas.'],
+['wait-on-refuse','combinator','Turns a refusal into a wait in memory, not a requeue.']];
+$('gatelist').innerHTML=gates.map(g=>`<tr><td><code>${g[0]}</code></td><td>${g[1]}</td><td>${g[2]}</td></tr>`).join('');
+
+const happy=['validating','in_progress','finalizing','completed'];
+$('happy').innerHTML=happy.map((s,i)=>`<span class="st${i==3?' end':''}">${s}</span>`).join('<span class="arr">→</span>');
+const other=[['failed','any step that cannot recover'],['expired','completion window passed, partial results kept'],['cancelling → cancelled','you call cancel']];
+$('other').innerHTML=other.map(o=>`<span class="st">${o[0]} <span class="note">· ${o[1]}</span></span>`).join('');
+
+const diffs=[['Install','Helm chart','LLMBatchGateway resource'],['Dispatch','Async with dispatchMode: async','Async only'],['Async queues','PostgreSQL or Redis','PostgreSQL (sql) or Redis'],['llm-d-async','Its own chart','Deployed by the operator'],['Chart source','llm-d repo','opendatahub-io/batch-gateway, pinned']];
+$('diffs').innerHTML=diffs.map(d=>`<tr><td><b>${d[0]}</b></td><td>${d[1]}</td><td>${d[2]}</td></tr>`).join('');
+
+const gp=[['PostgreSQL queue','earliest deadline first, leased partitions'],['Queue gate','Continue, or Refuse back to the queue'],['Merge policy','random-robin, or tier-priority lanes'],['Pool gate','Continue, or Wait in memory for capacity'],['Worker','one in-flight request to the llm-d Router']];
+$('gpath').innerHTML=gp.map(g=>`<div><b>${g[0]}</b><span>${g[1]}</span></div>`).join('');
+
+for(const b of document.querySelectorAll('button.copy')){b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText($(b.dataset.for).textContent);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}setTimeout(()=>b.textContent='Copy',1600)})}
+
+const presets=[
+{id:'budget',name:'prometheus-budget',sub:'running load from Prometheus',why:'Turns pool load into a budget D and sends max_SYS × (D − baseline) new requests. Prometheus readings arrive late, so it overshoots as the spike starts and holds back after it ends. Set max_concurrency above what a pod really serves and the gate never closes.'},
+{id:'query',name:'prometheus-query',sub:'your own PromQL',why:'Uses the operator sample query, 1 − clamp_max(waiting / 5, 1), so the budget only drops once requests start to wait in vLLM. Easy to tune, but it inherits the Prometheus delay.'},
+{id:'scrape',name:'endpoint-scrape',sub:'reads pod /metrics directly',why:'No Prometheus. It reads vLLM\'s waiting queue at every scrape and opens or closes for the whole pool, so it reacts within one scrape, once requests have started to wait.'},
+{id:'constant',name:'constant',sub:'always open',why:'No throttling: every worker stays busy. During the spike the pool runs past capacity and the router sheds batch requests, which go back on the PostgreSQL queue for retry.'}];
+let mode='budget';
+$('presets').innerHTML=presets.map(p=>`<button type="button" role="radio" data-m="${p.id}" aria-checked="${p.id==mode}">${p.name}<small>${p.sub}</small></button>`).join('');
+const svg=$('sim'),N=120,PODS=3,PER=20,CAP=PODS*PER;
+function chat(t,peak){return Math.round(12+6*Math.sin(t/9)+peak*Math.exp(-(((t-60)/14)**2)))}
+function run(){const peak=val('spike'),W=val('workers'),B=val('base')/100,lag=val('lag'),mc=val('maxc');
+const inter=[],bat=[],load=[];let b=0,done=0,sq=0,shed=0;
+const seen=d=>t=>t-1-d>=0?load[t-1-d]:0;
+for(let t=0;t<N;t++){const i=chat(t,peak);inter.push(i);
+const fin=Math.floor(b*0.5);done+=fin;const rest=b-fin;
+if(mode=='constant')b=W;
+else if(mode=='budget'){const L=seen(lag)(t);const D=1-Math.min(L,PODS*mc)/(PODS*mc);const n=D>B?Math.round(PODS*mc*(D-B)):0;b=Math.min(W,rest+n)}
+else if(mode=='query'){const wait=Math.max(0,seen(lag)(t)-CAP)/PODS;const D=1-Math.min(wait/5,1);b=Math.max(rest,Math.round(W*D))}
+else{const wait=Math.max(0,seen(0)(t)-CAP);const D=Math.max(0,1-wait/(PODS*5)-B);b=D>0?W:rest}
+const L=i+b;bat.push(b);load.push(L);if(L>CAP){sq++;const x=Math.min(b,L-CAP);shed+=x;b-=x}}
+return{inter,bat,load,done,sq,shed}}
+function yaml(){const B=(val('base')/100).toFixed(2),W=val('workers');
+const gate={constant:'          gateType: constant',
+budget:`          gateType: prometheus-budget
+          gateParams:
+            pool: llama-pool
+            max_concurrency: "${val('maxc')}"
+            baseline: "${B}"
+            fallback: "0.0"`,
+query:`          gateType: prometheus-query
+          gateParams:
+            query: "1 - clamp_max(vllm:num_requests_waiting / 5, 1)"
+            fallback: "0.0"`,
+scrape:`          gateType: endpoint-scrape
+          gateParams:
+            url: "http://llama-pool-vllm:8000/metrics"
+            metric: "vllm:num_requests_waiting"
+            max_count_per_pod: "5"
+            baseline: "${B}"
+            fallback: "0.0"`}[mode];
+const prom=(mode=='budget'||mode=='query')?`prometheusURL: http://prometheus:9090
+prometheusCacheTTL: 30s
+`:'';
+return `inferenceGateway:
+  url: http://llm-d-router:8000
+${prom}sql:
+  pollIntervalMs: 1000
+  batchSize: 10
+  queuesConfig:
+${gate.replace('          gateType','  - name: llm-d-async:requests:llama-pool\n    workerPoolID: llama-workers\n    gateType').replace(/\n {10}/g,'\n    ')}
+workerPools:
+- name: llama-workers
+  workers: ${W}`}
+function draw(){for(const s of document.querySelectorAll('.sl[data-for]'))s.hidden=!s.dataset.for.split(' ').includes(mode);
+for(const k of ['spike','workers','maxc'])$('v-'+k).textContent=$(k).value;
+$('v-base').textContent=(val('base')/100).toFixed(2);$('v-lag').textContent=val('lag')+' steps';
+$('why').textContent=presets.find(p=>p.id==mode).why;$('cfg').textContent=yaml();
+const r=run();$('s1').textContent=r.done.toLocaleString();$('s2').textContent=r.sq;$('s3').textContent=r.shed.toLocaleString();
+const w=svg.clientWidth,h=svg.clientHeight,pad=28,top=110;
+const x=t=>pad+t*(w-pad-10)/(N-1),y=v=>h-pad-Math.min(v,top)*(h-2*pad)/top;
+const area=(a,b2)=>'M'+a.map((v,t)=>x(t)+' '+y(v)).join('L')+'L'+b2.map((v,t)=>[t,v]).reverse().map(([t,v])=>x(t)+' '+y(v)).join('L')+'Z';
+const zero=r.inter.map(()=>0),cap=r.inter.map(()=>CAP),ink=getComputedStyle(document.body).color,overTop=r.load.map(v=>Math.max(v,CAP));
+svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+svg.innerHTML=`<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="#ff2e7e"/></pattern></defs>
+<path d="${area(r.inter,zero)}" fill="#7fb6c8"/><path d="${area(r.load,r.inter)}" fill="#ff2e7e" opacity=".88"/>
+<path d="${area(overTop,cap)}" fill="url(#hatch)"/><path d="${area(overTop,cap)}" fill="${ink}" opacity=".12"/>
+<line x1="${pad}" x2="${w-10}" y1="${y(CAP)}" y2="${y(CAP)}" stroke="${ink}" stroke-width="2"/>
+<text x="${pad+4}" y="${y(CAP)-7}" font-size="13" fill="${ink}" font-family="Inter">capacity 60</text>
+<text x="${x(60)}" y="${pad-8}" font-size="13" fill="${ink}" font-family="Inter" text-anchor="middle">chat spike</text>
+<text x="${pad}" y="${h-8}" font-size="13" fill="${ink}" font-family="Inter" opacity=".7">time →</text>`}
+$('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;mode=b.dataset.m;for(const o of $('presets').children)o.setAttribute('aria-checked',o.dataset.m==mode);draw()});
+for(const s of document.querySelectorAll('.ctl input'))s.addEventListener('input',draw);
+const ro=new ResizeObserver(draw);ro.observe(svg);
+
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+const ids=['p1','p2','p3','p4','p5','p6','p7'];
+$('dots').innerHTML=ids.map((id,k)=>`<circle class="dot" r="4.5" fill="${id=='p7'?'#7fb6c8':'#ff2e7e'}"><animateMotion dur="${1.5+k*.2}s" repeatCount="indefinite" begin="${k*.3}s"><mpath href="#${id}"/></animateMotion></circle>`).join('');}
+}
+</script>
+<script>
 // Story simulation core: deterministic, dt = 0.1s.
 function makeStory(opt){
 const TOTAL=2000,CAP=60,W=55,DT=0.1,LAG=12,RATE=0.16;
