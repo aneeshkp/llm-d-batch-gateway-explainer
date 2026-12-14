@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm-d Batch Gateway</title>
+<meta name="claude:search" content="A project page for llm-d Batch Gateway with async dispatch on PostgreSQL, an open source OpenAI-compatible batch inference API for Kubernetes, and its Open Data Hub operator. It shows the request pipeline, an animated walk-through of one job through a chat spike with backpressure, shedding, eviction, retries, a processor crash and resume, and its SLO deadline, a live simulation comparing dispatch gates against a chat traffic spike, a full annotated queue configuration reference, the job lifecycle, quick start commands and deployment paths. Looks like an open source project landing page in pale ice blue, dark ink and hot pink.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#3d5a66,#9fc3d0);--card:light-dark(#ffffff,#0b3242);--line:light-dark(#b5d6e1,#1d4a5c);--pink:#ff2e7e;--deep:#06222e;--ice:#dff1f7;--code:light-dark(#06222e,#031820)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.08;margin:0}
+h1{font-size:clamp(38px,6vw,64px);letter-spacing:-.02em}
+h2{font-size:clamp(28px,3.6vw,42px);margin-bottom:14px}
+h3{font-size:20px;font-weight:500;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:inherit}
+.band{padding-block:clamp(32px,5vw,72px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:18px;align-items:center;padding:12px max(5vw,16px);overflow-x:auto}
+nav b{font-family:"Space Grotesk";font-size:18px;white-space:nowrap}
+nav a{text-decoration:none;color:var(--soft);white-space:nowrap;font-size:15px}
+nav a:hover{color:var(--pink)}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,56px);align-items:center}
+.lede{font-size:clamp(17px,1.6vw,20px);color:var(--soft);margin-top:18px}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:10px;text-decoration:none;font-weight:600;border:2px solid var(--ink)}
+.btn.p{background:var(--pink);border-color:var(--pink);color:#fff}
+.btn:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+#pipe{width:100%;height:auto;display:block}
+#pipe .box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+#pipe .hot{fill:var(--pink);stroke:none}
+#pipe .ink{fill:var(--ink)}
+#pipe text{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#pipe .sm{font-size:11px;fill:var(--soft)}
+#pipe .w{fill:#fff}
+#pipe path{fill:none;stroke:var(--soft);stroke-width:1.6}
+#pipe .dash{stroke-dasharray:5 5}
+.figs{background:var(--deep);color:var(--ice)}
+.figs .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.fig b{display:block;font:700 clamp(34px,5vw,58px)/1 "Space Grotesk",sans-serif}
+.fig b em{font-style:normal;color:var(--pink)}
+.fig span{color:#9fc3d0;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.card p{color:var(--soft);margin:0;font-size:15.5px}
+.lab{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,4fr);gap:28px;margin-top:20px;align-items:start}
+#sim{width:100%;height:300px;display:block;background:var(--bg);border:1px solid var(--line);border-radius:14px}
+.ctl label{display:flex;justify-content:space-between;font-weight:600;font-size:15px}
+.ctl output{font-family:"Space Grotesk";color:var(--pink)}
+.sl[hidden]{display:none}
+.presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+.presets button{min-height:64px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);text-align:left;font:600 15px Inter;cursor:pointer}
+.presets button small{display:block;font-weight:400;color:var(--soft);font-size:13px;margin-top:2px}
+.presets button[aria-checked=true]{border-color:var(--pink);background:var(--pink);color:#fff}
+.presets button[aria-checked=true] small{color:#ffe0ec}
+.why{margin-top:14px;font-size:16px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.tiles div{background:var(--bg);border-radius:12px;padding:12px 14px}
+.tiles b{display:block;font:700 28px/1.1 "Space Grotesk",sans-serif}
+.tiles span{font-size:13.5px;color:var(--soft)}
+.ctl pre{font-size:12.5px}
+.gpath{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-top:10px}
+.gpath div{flex:1 1 150px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14.5px}
+.gpath div b{display:block;font-family:"Space Grotesk";font-weight:500;font-size:16px;margin-bottom:2px}
+.gpath div span{color:var(--soft)}
+@media(max-width:860px){.presets{grid-template-columns:repeat(2,minmax(0,1fr))}}
+input[type=range]{width:100%;height:44px;accent-color:var(--pink)}
+.note{font-size:13.5px;color:var(--soft)}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-top:10px;color:var(--soft)}
+.key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.states{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}
+.st{padding:10px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:600;font-size:15px}
+.st.end{background:var(--pink);border-color:var(--pink);color:#fff}
+.arr{color:var(--soft)}
+.side{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.side .st{font-weight:500;font-size:14px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:20px}
+.codehead{display:flex;justify-content:space-between;align-items:center;margin:16px 0 6px}
+.codehead span{font-weight:600}
+button.copy{min-height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:500 14px Inter;cursor:pointer}
+pre{background:var(--code);color:#dff1f7;border-radius:12px;padding:16px;margin:0;overflow-x:auto;font:13.5px/1.55 "JetBrains Mono",ui-monospace,monospace}
+code{overflow-wrap:anywhere}
+.chain{display:flex;flex-direction:column;gap:6px;margin:14px 0}
+.chain div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:15px}
+.chain div:last-child{background:var(--pink);color:#fff;border-color:var(--pink)}
+.chain small{display:block;color:var(--soft);font-size:13px}
+.chain div:last-child small{color:#ffe0ec}
+.diff{width:100%;border-collapse:collapse;margin-top:16px;font-size:15px}
+.diff th,.diff td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.diff th{font-family:"Space Grotesk";font-weight:500}
+footer{background:var(--deep);color:var(--ice)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between}
+footer a{color:var(--ice)}
+@media(max-width:860px){.hero,.lab,.two{grid-template-columns:minmax(0,1fr)}.grid{grid-template-columns:minmax(0,1fr)}.figs .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){#pipe .dot{display:none}}
+
+.qref{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:28px;margin-top:20px;align-items:start}
+#full{max-height:780px;overflow:auto}
+.gates td:first-child{white-space:nowrap}
+.gates td:nth-child(2){color:var(--soft)}
+@media(max-width:860px){.qref{grid-template-columns:minmax(0,1fr)}}
+.sbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:18px}
+button.btn{background:transparent;color:var(--ink);font:600 16px Inter,sans-serif;cursor:pointer}
+button.btn.p{background:var(--pink);color:#fff}
+.tg{display:inline-flex;gap:8px;align-items:center;min-height:44px;font-size:15px;cursor:pointer}
+.tg input{width:20px;height:20px;accent-color:var(--pink)}
+.stage{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+.scroll{overflow-x:auto}
+#scene{display:block;width:100%;min-width:780px;height:auto}
+#scene .pan{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+#scene .lane{fill:var(--card);stroke:var(--line)}
+#scene .t{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#scene .ts{font:400 11.5px Inter,sans-serif;fill:var(--soft)}
+#scene .th{font:600 14px Inter,sans-serif;fill:var(--ink)}
+#scene .big{font:700 30px 'Space Grotesk',sans-serif;fill:var(--ink)}
+#scene .qd{fill:var(--line);transition:fill .3s}
+#scene .qd.on{fill:var(--pink)}
+#scene .qd.rt{fill:#f5a623}
+#scene .gate{fill:var(--ink);transition:opacity .3s}
+#scene .gate.open{fill:var(--pink)}
+#scene .id{fill:#7fb6c8;transition:opacity .2s}
+#scene .bd{fill:var(--pink);transition:opacity .2s}
+#scene .sat{fill:var(--soft)}
+#scene .sat.hot{fill:var(--pink)}
+#scene .sl0{fill:var(--line)}
+#scene .sl0.si{fill:#7fb6c8}
+#scene .sl0.sb{fill:var(--pink)}
+#scene .pill{fill:var(--line)}
+#scene .pill.in_progress,#scene .pill.finalizing{fill:#7fb6c8}
+#scene .pill.completed{fill:var(--pink)}
+#scene .pill.expired{fill:#f5a623}
+#scene .pillt{font:600 13px Inter,sans-serif;fill:#06222e}
+#scene .pill.completed+.pillt{fill:#fff}
+#scene .xx{stroke:var(--pink);stroke-width:4;fill:none;transition:opacity .3s}
+#scene .arr2{stroke:var(--soft);stroke-width:1.5;fill:none;stroke-dasharray:3 4}
+#scene .toast{font:600 13px Inter,sans-serif;fill:var(--ink)}
+#scene .pk{fill:var(--pink)}#scene .rk{fill:#f5a623}#scene .ek{fill:var(--ink)}#scene .ck{fill:#7fb6c8}
+.phases{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.phases button{min-height:40px;padding:6px 12px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer}
+.phases button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.narr{margin-top:12px;min-height:150px}
+.narr p{margin-top:6px;max-width:78ch}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<nav><div class="wrap">
+<b>Batch Gateway</b>
+<a href="#story">Under load</a>
+<a href="#how">How it works</a>
+<a href="#flow">Dispatch gates</a>
+<a href="#queues">Queue config</a>
+<a href="#life">Job lifecycle</a>
+<a href="#start">Quick start</a>
+<a href="#deploy">Deploy</a>
+<a href="#odh">Open Data Hub</a>
+</div></nav>
+
+<header class="band"><div class="wrap hero">
+<div>
+<h1>Run huge LLM batch jobs on the GPUs your chat traffic already uses</h1>
+<p class="lede">llm-d Batch Gateway gives you the OpenAI batch API on Kubernetes. Requests wait in PostgreSQL queues, and the llm-d-async dispatcher releases them only when the model pool has room, so interactive users keep their latency.</p>
+<div class="btns">
+<a class="btn p" href="https://github.com/llm-d/llm-d-batch-gateway">View on GitHub</a>
+<a class="btn" href="#queues">Queue config</a>
+</div>
+</div>
+<svg id="pipe" viewBox="0 0 640 440" role="img" aria-label="Diagram: a client sends a batch file to the API server. Jobs, the priority queue and the async request and result queues all live in PostgreSQL; files live in object storage. The batch processor puts requests on the PostgreSQL queues, the llm-d-async dispatcher checks its gates and sends them to the llm-d router, which shares model servers with chat traffic.">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--soft);stroke:none"/></marker></defs>
+<rect class="box" x="10" y="20" width="130" height="64" rx="12"/><text x="75" y="48" text-anchor="middle">Your client</text><text class="sm" x="75" y="67" text-anchor="middle">OpenAI SDK or curl</text>
+<rect class="box" x="190" y="20" width="160" height="64" rx="12"/><text x="270" y="48" text-anchor="middle">API server</text><text class="sm" x="270" y="67" text-anchor="middle">/v1/files · /v1/batches</text>
+<rect class="box" x="400" y="20" width="230" height="64" rx="12"/><text x="515" y="48" text-anchor="middle">S3, GCS or filesystem</text><text class="sm" x="515" y="67" text-anchor="middle">input, output, checkpoints</text>
+<rect class="box" x="190" y="130" width="160" height="70" rx="12"/><text x="270" y="158" text-anchor="middle">Batch processor</text><text class="sm" x="270" y="176" text-anchor="middle">groups by model + prefix</text><text class="sm" x="270" y="191" text-anchor="middle">checkpoints every result</text>
+<rect class="hot" x="400" y="112" width="230" height="106" rx="14"/>
+<text class="w" x="515" y="138" text-anchor="middle" style="font-weight:600">PostgreSQL</text>
+<text class="sm" x="515" y="160" text-anchor="middle" style="fill:#ffe0ec">jobs and priority queue</text>
+<text class="sm" x="515" y="178" text-anchor="middle" style="fill:#ffe0ec">async request queues</text>
+<text class="sm" x="515" y="196" text-anchor="middle" style="fill:#ffe0ec">async result queues</text>
+<rect class="box" x="400" y="252" width="230" height="70" rx="12"/><text x="515" y="279" text-anchor="middle">llm-d-async dispatcher</text><text class="sm" x="515" y="297" text-anchor="middle">dispatch gates per queue</text><text class="sm" x="515" y="312" text-anchor="middle">worker pools</text>
+<rect class="box" x="190" y="352" width="160" height="60" rx="12"/><text x="270" y="378" text-anchor="middle">llm-d Router</text><text class="sm" x="270" y="396" text-anchor="middle">endpoint picker</text>
+<rect class="box" x="400" y="352" width="230" height="60" rx="12"/><text x="515" y="378" text-anchor="middle">Model servers</text><text class="sm" x="515" y="396" text-anchor="middle">vLLM inference pool</text>
+<rect class="box" x="10" y="352" width="130" height="60" rx="12"/><text x="75" y="378" text-anchor="middle">Chat users</text><text class="sm" x="75" y="396" text-anchor="middle">interactive traffic</text>
+<path id="p1" d="M140 52H188" marker-end="url(#ah)"/>
+<path d="M350 52H398" marker-end="url(#ah)"/>
+<path id="p2" d="M270 84V128" marker-end="url(#ah)"/>
+<path id="p3" d="M350 165H398" marker-end="url(#ah)"/>
+<path id="p4" d="M515 218V250" marker-end="url(#ah)"/>
+<path id="p5" d="M400 300H300V350" marker-end="url(#ah)"/>
+<path id="p6" d="M350 382H398" marker-end="url(#ah)"/>
+<path id="p7" d="M140 382H188" marker-end="url(#ah)"/>
+<text class="sm" x="12" y="300">Gates hold batch work</text>
+<text class="sm" x="12" y="316">until the pool has room.</text>
+<g id="dots"></g>
+</svg>
+</div></header>
+
+<section class="figs band"><div class="wrap">
+<div class="fig"><b>50<em>k</em></b><span>requests per batch job</span></div>
+<div class="fig"><b>200<em>MB</em></b><span>largest input file</span></div>
+<div class="fig"><b>1</b><span>database for jobs and queues: PostgreSQL</span></div>
+<div class="fig"><b>v1.1</b><span>Batch Gateway and llm-d-async releases, Apache 2.0</span></div>
+</div></section>
+
+<section class="band" id="story"><div class="wrap">
+<h2>Follow one batch job through a chat spike, a crash and its deadline</h2>
+<p>2,000 requests share three model servers with live chat traffic. Press play, or jump to a moment. The toggles change what happens to the job.</p>
+<div class="sbar">
+<button type="button" id="sPlay" class="btn p">Pause</button>
+<button type="button" id="sRestart" class="btn">Restart</button>
+<label class="tg"><input type="checkbox" id="oSpike" checked> Chat spike</label>
+<label class="tg"><input type="checkbox" id="oCrash" checked> Crash a processor</label>
+<label class="tg"><input type="checkbox" id="oTight"> Tight deadline</label>
+</div>
+<div class="stage">
+<div class="scroll"><svg id="scene" viewBox="0 0 1000 430" role="img" aria-label="Animated scene of a batch job: requests wait in a PostgreSQL queue, pass a dispatch gate, enter the llm-d Router's batch priority band and run on three model servers next to chat traffic. Rejected and evicted requests return to the queue to retry. Results are checkpointed to object storage. A processor pod fails and a second one resumes the job."></svg></div>
+<div class="phases" id="phases" role="tablist" aria-label="Moments in the job"></div>
+<div class="narr" aria-live="polite"><h3 id="nTitle"></h3><p id="nText"></p><p class="note" id="nSrc"></p></div>
+</div>
+<p class="note" style="margin-top:12px">Timings are sped up and the numbers are illustrative. The behaviour follows the Batch Gateway flow-control guide and resumable-jobs design, and the llm-d-async transport and retry docs. One thing isn't documented: whether llm-d-async refreshes the x-llm-d-slo-ttft-ms header when it retries a request.</p>
+</div></section>
+
+<section class="band" id="how"><div class="wrap">
+<h2>Built to share a cluster, not take it over</h2>
+<p>Batch jobs and chat traffic usually live on separate fleets. Batch Gateway lets them share one llm-d deployment: batch requests sit in PostgreSQL until a dispatch gate says the pool has spare capacity, then go out at the lowest priority.</p>
+<div class="grid" id="feat"></div>
+</div></section>
+
+<section class="band" id="flow" style="background:var(--card)"><div class="wrap">
+<h2>Pick a dispatch gate and watch batch work step aside</h2>
+<p>Each PostgreSQL queue has a gate that decides when its requests may go out. Choose a gate, then raise the chat spike to see how it reacts. The config beside the chart updates as you move the sliders.</p>
+<div class="presets" id="presets" role="radiogroup" aria-label="Dispatch gate"></div>
+<p class="why" id="why"></p>
+<div class="lab">
+<div>
+<svg id="sim" role="img" aria-label="Chart of chat load and batch requests in flight over time, against pool capacity"></svg>
+<div class="key"><span><i style="background:#7fb6c8"></i>Chat requests</span><span><i style="background:var(--pink)"></i>Batch requests in flight</span><span><i style="background:var(--ink);height:3px"></i>Pool capacity (3 pods × 20)</span><span><i style="background:repeating-linear-gradient(45deg,var(--pink) 0 3px,transparent 3px 6px)"></i>Over capacity</span></div>
+<div class="tiles">
+<div><b id="s1"></b><span>batch requests finished</span></div>
+<div><b id="s2"></b><span>moments chat was squeezed</span></div>
+<div><b id="s3"></b><span>batch requests shed and retried</span></div>
+</div>
+</div>
+<div class="ctl">
+<div class="sl"><label for="spike">Chat spike <output id="v-spike"></output></label><input id="spike" type="range" min="0" max="55" value="38"></div>
+<div class="sl"><label for="workers">Workers in the pool <output id="v-workers"></output></label><input id="workers" type="range" min="10" max="60" value="40"></div>
+<div class="sl" data-for="budget scrape"><label for="base">Reserved baseline <output id="v-base"></output></label><input id="base" type="range" min="0" max="40" value="5"></div>
+<div class="sl" data-for="budget query"><label for="lag">Prometheus delay <output id="v-lag"></output></label><input id="lag" type="range" min="0" max="6" value="3"></div>
+<div class="sl" data-for="budget"><label for="maxc">max_concurrency per pod <output id="v-maxc"></output></label><input id="maxc" type="range" min="10" max="60" value="20"></div>
+<div class="codehead"><span>spec.processor.asyncConfig</span><button class="copy" data-for="cfg">Copy</button></div>
+<pre id="cfg"></pre>
+</div>
+</div>
+<p class="note" style="margin-top:14px">Illustrative simulation: 3 pods that each serve 20 requests, half of in-flight batch work finishing each step. Gate names, parameters and formulas come from the llm-d-async docs and the operator's samples; the numbers are made up for the demo.</p>
+<h3 style="margin-top:28px">The path through the gates</h3>
+<div class="gpath" id="gpath"></div>
+</div></section>
+
+<section class="band" id="queues"><div class="wrap">
+<h2>Every queue setting in one place</h2>
+<p>This is the full async block of an LLMBatchGateway on the PostgreSQL transport, with every queue, gate and worker pool field the operator accepts. The PostgreSQL connection comes from the Secret named in <code>spec.secretRef</code>, so the queues share the database that already holds your jobs.</p>
+<div class="qref">
+<div>
+<div class="codehead"><span>LLMBatchGateway, async on PostgreSQL</span><button class="copy" data-for="full">Copy</button></div>
+<pre id="full">spec:
+  secretRef:
+    name: batch-gateway-secrets     # holds the PostgreSQL URL
+  dbBackend: postgresql
+  processor:
+    modelGateways:
+      llama-3:                      # model name in the batch file
+        inferencePoolName: llama-pool
+        inferenceObjective: batch-sheddable        # optional
+        requestQueueName: llm-d-async:requests:llama-pool  # optional,
+        resultQueueName: llm-d-async:results:llama-pool    # set both or neither
+    asyncConfig:
+      inferenceGateway:
+        url: http://llm-d-router.llm-d.svc:8000
+      concurrency: 8                # workers when a pool sets none
+      drainTimeout: 2m              # wait for in-flight work on shutdown
+      gateWaitTimeout: 90s          # max wait at a pool gate, then re-enqueue
+      resultPollTimeout: 30s        # processor wait for each result
+      prometheusURL: http://prometheus.monitoring.svc:9090
+      prometheusCacheTTL: 30s       # reuse a gate reading this long
+      sql:
+        maxConnections: 8           # default 8, per processor replica
+        pollIntervalMs: 1000        # default 1000
+        batchSize: 10               # default 10, requests per poll
+        resultBatchSize: 50         # optional, results per transaction
+        leaseTTLSeconds: 30         # optional, partition lease expiry
+        handoffTimeoutSeconds: 10   # optional, graceful partition handoff
+        queuesConfig:
+        - name: llm-d-async:requests:llama-pool
+          workerPoolID: llama-workers   # default "default"
+          igwBaseURL: http://llm-d-router.llm-d.svc:8000  # per-queue override
+          requestPathURL: /v1/chat/completions             # per-queue override
+          gateType: prometheus-budget
+          gateParams:
+            pool: llama-pool
+            max_concurrency: "20"
+            baseline: "0.05"
+            fallback: "0.0"
+          deadlineScaling:          # experimental, replicas gauge for KEDA
+            throughputRps: 5
+            coldStartSeconds: 120
+            maxReplicas: 8
+            safetyFactor: 0.8
+      workerPools:
+      - name: llama-workers
+        workers: 40
+        gateType: local-max-concurrency   # pool-level gate
+        gateParams:
+          limit: "40"
+          gating_mode: blocking
+      requestMergePolicyConfig:
+        type: random-robin          # or tier-priority
+      tls:                          # to the inference gateway
+        secretName: router-tls
+        caCertKey: ca.crt
+        certKey: tls.crt            # mTLS, with keyKey
+        keyKey: tls.key</pre>
+<p class="note" style="margin-top:8px">Values marked optional have no default in the CRD; the numbers shown are examples. Leave <code>queuesConfig</code> out and the operator makes one queue per <code>modelGateways</code> entry.</p>
+</div>
+<div>
+<h3>Gates you can put on a PostgreSQL queue</h3>
+<table class="diff stack gates">
+<thead><tr><th>Gate</th><th>Kind</th><th>What it does</th></tr></thead>
+<tbody id="gatelist"></tbody>
+</table>
+<p class="note" style="margin-top:10px">The Redis-backed gates (redis, redis-leased-rate, redis-quota) need Redis; on PostgreSQL use sql-quota instead. The PostgreSQL transport is marked experimental in llm-d-async and needs dispatchers on v1.1.0 or later.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="life" style="background:var(--card)"><div class="wrap">
+<h2>Every job ends in a clear state</h2>
+<p>Jobs follow the OpenAI batch lifecycle. If a processor pod dies mid-job, another picks up its lease and re-runs only the requests whose results were never checkpointed. Results also stay leased in PostgreSQL until the processor checkpoints them, so a crash never loses finished inference.</p>
+<div class="states" id="happy"></div>
+<div class="side" id="other"></div>
+</div></section>
+
+<section class="band" id="start"><div class="wrap">
+<h2>Same calls you already make to OpenAI</h2>
+<p>Point the OpenAI client at your gateway. Authentication and tenant scoping come from the gateway layer in front of it (Kuadrant and Authorino in the reference setup).</p>
+<div class="two">
+<div>
+<div class="codehead"><span>Python</span><button class="copy" data-for="c1">Copy</button></div>
+<pre id="c1">from openai import OpenAI
+
+client = OpenAI(base_url="https://GATEWAY_HOST/v1", api_key=TOKEN)
+
+f = client.files.create(file=open("requests.jsonl", "rb"), purpose="batch")
+job = client.batches.create(
+    input_file_id=f.id,
+    endpoint="/v1/chat/completions",
+    completion_window="24h",
+)
+print(client.batches.retrieve(job.id).status)</pre>
+</div>
+<div>
+<div class="codehead"><span>requests.jsonl, one request per line</span><button class="copy" data-for="c2">Copy</button></div>
+<pre id="c2">{"custom_id": "r1", "method": "POST", "url": "/v1/chat/completions",
+ "body": {"model": "llama-3", "messages": [{"role": "user", "content": "Summarize..."}]}}
+{"custom_id": "r2", "method": "POST", "url": "/v1/chat/completions",
+ "body": {"model": "llama-3", "messages": [{"role": "user", "content": "Translate..."}]}}</pre>
+<div class="codehead"><span>Try it on kind with the operator</span><button class="copy" data-for="c3">Copy</button></div>
+<pre id="c3">git clone https://github.com/opendatahub-io/llm-d-batch-gateway-operator
+cd llm-d-batch-gateway-operator
+make dev-deploy   # kind, PostgreSQL, SeaweedFS, vLLM simulator, operator</pre>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="deploy" style="background:var(--card)"><div class="wrap">
+<h2>Two ways to run it</h2>
+<p>Upstream llm-d ships a Helm chart and no operator. The operator lives in opendatahub-io and installs the same chart, taken from the downstream fork at a pinned commit, together with the llm-d-async chart. Both end up with the same services.</p>
+<div class="two">
+<div class="card">
+<h3>Helm on any Kubernetes</h3>
+<p>Install the batch-gateway chart with async dispatch on the PostgreSQL transport, then deploy llm-d-async from its own chart against the same database.</p>
+<div class="codehead"><span>Install</span><button class="copy" data-for="c4">Copy</button></div>
+<pre id="c4">helm install batch-gateway ./charts/batch-gateway \
+  --set processor.config.dispatchMode=async \
+  --set processor.config.asyncDispatch.transport=sql</pre>
+</div>
+<div class="card">
+<h3>Operator on OpenShift AI and Open Data Hub</h3>
+<p>One LLMBatchGateway resource describes the whole install, dispatcher included. The operator renders both charts inside the cluster, applies them and keeps them in sync. Async is the only dispatch mode here.</p>
+<div class="codehead"><span>Apply</span><button class="copy" data-for="c5">Copy</button></div>
+<pre id="c5">oc apply -f llmbatchgateway.yaml   # the spec from "Queue config"
+oc get llmbatchgateway             # Ready, AsyncProcessorAvailable, ...</pre>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="odh"><div class="wrap">
+<div class="two" style="margin-top:0">
+<div>
+<h2>Where the operator fits in Open Data Hub</h2>
+<p>Turn it on in the DataScienceCluster with <code>aigateway.batchGateway.managementState: Managed</code>. Each operator then deploys the next one down.</p>
+<div class="chain">
+<div>opendatahub-operator<small>platform orchestrator, reads your DataScienceCluster</small></div>
+<div>ai-gateway-operator<small>module operator, reconciles the AIGateway resource</small></div>
+<div>llm-d-batch-gateway-operator<small>reconciles each LLMBatchGateway you create</small></div>
+<div>API server · processor · garbage collector · async processor<small>the running gateway in your namespace</small></div>
+</div>
+</div>
+<div>
+<h3 style="margin-top:6px">Upstream chart and downstream operator</h3>
+<table class="diff stack">
+<thead><tr><th></th><th>Upstream llm-d</th><th>ODH operator</th></tr></thead>
+<tbody id="diffs"></tbody>
+</table>
+<p class="note" style="margin-top:10px">The operator reports Ready, APIServerAvailable, ProcessorAvailable, GCAvailable and AsyncProcessorAvailable.</p>
+</div>
+</div>
+</div></section>
+
+<footer class="band"><div class="wrap">
+<div>
+<b style="font-family:'Space Grotesk';font-size:20px">llm-d Batch Gateway</b>
+<p style="color:#9fc3d0;margin-top:6px">Apache 2.0. Built by the llm-d community.</p>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:10px 22px">
+<a href="https://github.com/llm-d/llm-d-batch-gateway">Batch Gateway</a>
+<a href="https://github.com/llm-d/llm-d-async">llm-d-async</a>
+<a href="https://github.com/opendatahub-io/llm-d-batch-gateway-operator">ODH operator</a>
+<a href="https://github.com/llm-d/llm-d-async/blob/main/docs/dispatch-gates.md">Dispatch gate reference</a>
+<a href="https://llm-d.slack.com/archives/C0AA8772H7T">Slack</a>
+</div>
+</div></footer>
+
+<script>
+// Story simulation core: deterministic, dt = 0.1s.
+function makeStory(opt){
+const TOTAL=2000,CAP=60,W=55,DT=0.1,LAG=12,RATE=0.16;
+const s={t:0,submitted:0,queued:0,retry:[],routerB:[],podsB:0,I:0,waitI:0,resPend:0,done:0,errors:0,expiredErr:0,
+owner:'none',epoch:0,leaseLeft:0,status:'validating',sat:0,gateOpen:0,hist:[],shed:0,evicted:0,retries:0,
+deadline:opt.tight?36:80,ev:[],finT:null,acc:{fin:0,err:0},crashed:false,resumedAt:null};
+function demand(t){return 12+5*Math.sin(t/2)+(opt.spike?62*Math.exp(-(((t-18.5)/2.6)**2)):0)}
+function retryN(){return s.retry.reduce((a,r)=>a+r.n,0)}
+function routerN(){return s.routerB.reduce((a,r)=>a+r.n,0)}
+s.retryN=retryN;s.routerN=routerN;s.TOTAL=TOTAL;s.CAP=CAP;
+function step(){const t=s.t;s.ev=[];
+ // claim and submit
+ if(t>=0.5&&s.owner=='none'&&!s.crashed&&s.epoch==0){s.owner='A';s.epoch=1;s.status='in_progress';s.ev.push('claim')}
+ if(s.owner=='A'&&s.submitted<TOTAL){const n=Math.min(50,TOTAL-s.submitted);s.submitted+=n;s.queued+=n;s.ev.push('submit')}
+ // crash
+ if(opt.crash&&!s.crashed&&t>=25){s.crashed=true;s.owner='none';s.leaseLeft=3;s.ev.push('crash')}
+ if(s.crashed&&s.owner=='none'&&s.status=='in_progress'){s.leaseLeft-=DT;if(s.leaseLeft<=0){s.owner='B';s.epoch=2;s.resumedAt=t;s.ev.push('resume')}}
+ const terminal=s.status=='completed'||s.status=='expired'||s.status=='finalizing';
+ // model servers: batch finishes, slots free; chat first
+ const fin=s.podsB*RATE+s.acc.fin;const nf=Math.floor(fin);s.acc.fin=fin-nf;
+ s.podsB-=nf;
+ const e=nf*0.012+s.acc.err;const ne=Math.floor(e);s.acc.err=e-ne;
+ s.resPend+=nf-ne;s.errors+=ne;if(ne)s.ev.push('badreq');
+ const D=demand(t);s.I=Math.min(Math.round(D),CAP-s.podsB);s.waitI=Math.max(0,Math.round(D)-s.I);
+ s.sat=Math.min(1,(s.I+s.podsB+s.waitI)/CAP);
+ // collect results into checkpoints when a processor owns the job
+ if(s.owner!='none'&&s.resPend>0){const c=Math.min(s.resPend,30);s.resPend-=c;s.done+=c;if(c)s.ev.push('ckpt')}
+ // router: admit queued batch while not saturated, else evict on TTL
+ for(const r of s.routerB)r.age+=DT;
+ if(s.sat<1){let room=CAP-s.I-s.podsB-s.waitI;while(room>0&&s.routerB.length){const r=s.routerB[0];const k=Math.min(r.n,room);r.n-=k;room-=k;s.podsB+=k;if(!r.n)s.routerB.shift()}}
+ const keep=[];for(const r of s.routerB){if(s.sat>=1&&r.age>1.2){s.retry.push({n:r.n,ready:t+2});s.evicted+=r.n;s.retries+=r.n;s.ev.push('evict')}else keep.push(r)}s.routerB=keep;
+ // retry backoff returns to queue
+ const rk=[];for(const r of s.retry){if(t>=r.ready){s.queued+=r.n}else rk.push(r)}s.retry=rk;
+ // gate with Prometheus delay
+ s.hist.push(s.I+s.podsB+s.waitI);const L=s.hist[Math.max(0,s.hist.length-1-LAG)];
+ const bud=1-Math.min(L,CAP)/CAP;s.gateOpen=bud>0.05?bud-0.05:0;
+ if(!terminal&&s.queued>0){const inflight=s.podsB+routerN();let n=Math.min(s.queued,Math.round(CAP*s.gateOpen),W-inflight,15);
+  if(n>0){s.queued-=n;
+   if(s.sat>=1){s.retry.push({n,ready:t+2});s.shed+=n;s.retries+=n;s.ev.push('shed')}
+   else{s.routerB.push({n,age:0});s.ev.push('send')}}}
+ // deadline
+ if(!terminal&&t>=s.deadline){s.expiredErr=s.queued+retryN()+routerN()+s.podsB+s.resPend;s.errors+=s.expiredErr;s.queued=0;s.retry=[];s.routerB=[];s.podsB=0;s.resPend=0;s.status='expired';s.finT=t;s.ev.push('expire')}
+ if(s.status=='in_progress'&&s.done+s.errors>=TOTAL&&s.submitted>=TOTAL){s.status='finalizing';s.finT=t;s.ev.push('finalize')}
+ if(s.status=='finalizing'&&t-s.finT>1.5){s.status='completed';s.ev.push('done')}
+ s.t=+(t+DT).toFixed(1)}
+s.step=step;return s}
+if(typeof module!='undefined')module.exports=makeStory;
+
+{
+const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg',sc=$('scene');
+const fmt=n=>Math.round(n).toLocaleString('en-US');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function el(tag,a,parent){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);(parent||sc).appendChild(e);return e}
+function tx(x,y,str,cls,anchor){const e=el('text',{x,y,class:cls||'t','text-anchor':anchor||'start'});e.textContent=str;return e}
+// static frame
+const P={q:[16,36,200,250],r:[275,36,280,250],res:[820,36,164,250]};
+for(const k in P){const [x,y,w,h]=P[k];el('rect',{x,y,width:w,height:h,rx:12,class:'pan'})}
+tx(30,58,'PostgreSQL','th');tx(30,74,'earliest deadline first','ts');
+const qdots=[];for(let r=0;r<10;r++)for(let c=0;c<10;c++)qdots.push(el('circle',{cx:38+c*17,cy:94+r*16,r:5.5,class:'qd'}));
+const qTxt=tx(30,266,'','t'),rTxt=tx(30,280,'','ts');
+tx(245,100,'gate','ts','middle');const gate=el('rect',{x:232,y:110,width:26,height:110,rx:6,class:'gate'});const gTxt=tx(245,240,'','ts','middle');
+tx(289,58,'llm-d Router flow control','th');
+el('rect',{x:289,y:70,width:252,height:64,rx:8,class:'lane'});tx(299,88,'interactive band, priority 100','ts');
+el('rect',{x:289,y:144,width:252,height:64,rx:8,class:'lane'});tx(299,162,'batch band, priority -1, SLO order','ts');
+const iDots=[],bDots=[];for(let i=0;i<20;i++){iDots.push(el('circle',{cx:302+i*12,cy:114,r:4.5,class:'id'}));bDots.push(el('circle',{cx:302+i*12,cy:188,r:4.5,class:'bd'}))}
+el('rect',{x:289,y:222,width:252,height:12,rx:6,class:'lane'});const satBar=el('rect',{x:289,y:222,width:0,height:12,rx:6,class:'sat'});
+const satTxt=tx(289,254,'','t'),holTxt=tx(289,272,'','ts');
+tx(415,22,'chat users','ts','middle');
+const pods=[];for(let k=0;k<3;k++){const y=36+k*89;el('rect',{x:580,y,width:220,height:72,rx:12,class:'pan'});tx(594,y+22,'model server '+(k+1),'t');
+ const slots=[];for(let i=0;i<20;i++)slots.push(el('rect',{x:594+i*10,y:y+34,width:8,height:24,rx:2,class:'sl0'}));pods.push(slots)}
+tx(834,58,'Object storage','th');tx(834,74,'result checkpoints','ts');
+const dTxt=tx(834,116,'','big');tx(834,136,'of 2,000 checkpointed','ts');
+el('rect',{x:834,y:148,width:136,height:8,rx:4,class:'lane'});const dBar=el('rect',{x:834,y:148,width:0,height:8,rx:4,class:'sat'});
+const eTxt=tx(834,180,'','t'),pTxt=tx(834,200,'','ts');
+const stRect=el('rect',{x:834,y:224,width:136,height:30,rx:15,class:'pill'});const stTxt=tx(902,244,'','pillt','middle');
+// bottom row
+const B=[[16,'Batch processor A'],[262,'Batch processor B'],[508,'llm-d-async dispatcher'],[754,'Job deadline']];
+const bt=[];for(const [x,name] of B){el('rect',{x,y:312,width:230,height:96,rx:12,class:'pan'});tx(x+14,334,name,'th');bt.push([tx(x+14,356,'','ts'),tx(x+14,374,'','ts'),tx(x+14,392,'','ts')])}
+const xA=el('path',{d:'M30 322L232 400M232 322L30 400',class:'xx'});
+el('rect',{x:768,y:388,width:200,height:8,rx:4,class:'lane'});const dlBar=el('rect',{x:768,y:388,width:200,height:8,rx:4,class:'sat'});
+const toastG=el('g',{}),partG=el('g',{});
+// arrows
+for(const d of ['M216 165H230','M258 165H287','M541 176H578','M800 110H818','M131 312V288','M415 28V68','M623 312V290'])el('path',{d,class:'arr2'});
+
+const phases=[[0,'The job lands in the queue'],[5,'Idle GPUs fill with batch work'],[13,'Chat spikes and batch steps aside'],[24,'A processor dies and the job resumes'],[32,'The deadline gets closer'],[42,'The job finishes']];
+$('phases').innerHTML=phases.map((p,i)=>`<button type="button" role="tab" data-i="${i}">${i+1}. ${p[1]}</button>`).join('');
+const opts=()=>({spike:$('oSpike').checked,crash:$('oCrash').checked,tight:$('oTight').checked});
+let s,parts=[],toasts=[],playing=!reduce,acc=0,last=0;
+function reset(to){s=makeStory(opts());parts=[];toasts=[];while(s.t<to-1e-6)s.step();render()}
+function toast(x,y,str){toasts.push({x,y,str,life:2.6})}
+function part(x0,y0,x1,y1,cls,dur){if(reduce||parts.length>140)return;parts.push({x0,y0,x1,y1,cls,t:0,dur:dur||0.9})}
+function events(prev){const e=s.ev;const py=k=>36+k*89+46;
+ if(e.includes('submit'))part(131,312,116,240,'pk',0.7);
+ if(e.includes('send'))part(258,165,300,188,'pk',0.6);
+ if(s.podsB>prev.podsB)part(540,188,590,py(Math.floor(Math.random()*3)),'pk',0.7);
+ if(e.includes('shed')){part(300,188,200,200,'rk',1);if(!toasts.some(t=>t.k=='shed')){toast(300,300,'Saturated: new batch rejected at admission, back to the queue');toasts[toasts.length-1].k='shed'}}
+ if(e.includes('evict')){part(420,188,200,230,'rk',1.1);if(!toasts.some(t=>t.k=='ev')){toast(300,300,'Waited too long in the router: evicted, retried with backoff');toasts[toasts.length-1].k='ev'}}
+ if(e.includes('ckpt'))part(800,py(Math.floor(Math.random()*3)),834,116,'pk',0.6);
+ if(e.includes('badreq')){part(800,py(1),834,180,'ek',0.8);toast(600,300,'Bad request: goes to the error file, not retried')}
+ if(e.includes('crash'))toast(30,300,'Processor A lost');
+ if(e.includes('resume'))toast(276,300,'B takes the lease, epoch 2, skips checkpointed work');
+ if(e.includes('expire'))toast(600,300,'Deadline passed: DEADLINE_EXCEEDED for what is left');
+ if(e.includes('done'))toast(700,300,'Output file and error file written');
+ const D=s.I+s.waitI;if(Math.random()<D/90)part(415,6,415,110,'ck',0.5);
+ if(Math.random()<s.I/120)part(541,104,590,py(Math.floor(Math.random()*3)),'ck',0.5)}
+function render(){
+ const filled=Math.round(s.queued/20),retry=Math.round(s.retryN()/20);
+ qdots.forEach((d,i)=>d.setAttribute('class',i<filled?'qd on':i<filled+retry?'qd rt':'qd'));
+ qTxt.textContent=fmt(s.queued)+' queued';rTxt.textContent=s.retryN()?fmt(s.retryN())+' retrying (backoff)':'';
+ gate.setAttribute('class',s.gateOpen>0?'gate open':'gate');gate.style.opacity=s.gateOpen>0?0.35+0.65*Math.min(1,s.gateOpen*1.6):1;
+ gTxt.textContent=s.gateOpen>0?'open':'closed';
+ iDots.forEach((d,i)=>d.style.opacity=i<s.waitI?1:0);
+ const rn=s.routerN();bDots.forEach((d,i)=>d.style.opacity=i<Math.ceil(rn/2)?1:0);
+ satBar.setAttribute('width',252*s.sat);satBar.setAttribute('class',s.sat>=1?'sat hot':'sat');
+ satTxt.textContent='saturation '+s.sat.toFixed(2);holTxt.textContent=s.sat>=1?'Paused: chat first, batch shed':'';
+ let I=s.I,Bt=s.podsB;for(let k=0;k<3;k++){const i=Math.min(20,Math.round(I/(3-k))),b=Math.min(20-i,Math.round(Bt/(3-k)));I-=i;Bt-=b;
+  pods[k].forEach((r,j)=>r.setAttribute('class',j<i?'sl0 si':j<i+b?'sl0 sb':'sl0'))}
+ dTxt.textContent=fmt(s.done);dBar.setAttribute('width',136*s.done/2000);
+ eTxt.textContent=fmt(s.errors)+' in the error file';pTxt.textContent=s.resPend?fmt(s.resPend)+' results queued':'';
+ stTxt.textContent=s.status;stRect.setAttribute('class','pill '+s.status);
+ const a=bt[0],b=bt[1],d=bt[2],l=bt[3];
+ a[0].textContent=s.crashed?'pod gone':(s.owner=='A'?'owns the job, epoch 1':'starting');
+ a[1].textContent=s.crashed?(s.owner=='none'?'lease ends in '+Math.max(0,s.leaseLeft).toFixed(1)+' s (5 min real)':'lease expired'):(s.owner=='A'?'lease renewed, results checkpointed':'');
+ a[2].textContent=s.crashed?'checkpoints are safe':'';
+ xA.style.opacity=s.crashed?1:0;
+ b[0].textContent=s.owner=='B'?'owns the job, epoch 2':'standby';
+ b[1].textContent=s.owner=='B'?'skipped '+fmt(Math.min(s.done,2000))+' checkpointed':'';
+ b[2].textContent=s.owner=='B'?'re-sent the rest with the same IDs':'';
+ d[0].textContent='gate: prometheus-budget';d[1].textContent=s.crashed&&s.owner=='none'?'keeps dispatching from PostgreSQL':'retries until each request deadline';d[2].textContent='if it dies, a peer takes over';
+ const left=Math.max(0,s.deadline-s.t);l[0].textContent=s.status=='expired'?'passed':'x-llm-d-slo-ttft-ms: '+fmt(left*1000);
+ l[1].textContent=opts().tight?'tight completion window':'roomy completion window';l[2].textContent='';
+ dlBar.setAttribute('width',200*left/s.deadline);dlBar.setAttribute('class',left<6?'sat hot':'sat');
+ // phase + narration
+ let pi=0;phases.forEach((p,i)=>{if(s.t>=p[0])pi=i});
+ for(const btn of $('phases').children)btn.setAttribute('aria-selected',btn.dataset.i==pi);
+ const n=narr(pi);$('nTitle').textContent=n[0];$('nText').textContent=n[1];$('nSrc').textContent=n[2]||''}
+function narr(i){const o=opts();
+ const N=[
+ ['The job lands in the queue','The processor reads your input file and writes all 2,000 requests to a PostgreSQL queue in one go. Each request carries a deadline from the job\'s completion window, and the queue hands them out earliest deadline first. Processor A takes a lease on the job.','From the resumable-jobs design and the llm-d-async SQL transport docs.'],
+ ['Idle GPUs fill with batch work','The gate sees spare capacity, so llm-d-async sends batch requests to the router under the batch-sheddable objective at priority -1. Each result is checkpointed to object storage as soon as it arrives.','From the flow-control setup guide.'],
+ o.spike?['Chat spikes and batch steps aside','Chat traffic jumps and the router serves the priority-100 band first. When saturation reaches 1.0 it pauses dispatch, rejects new batch requests at admission and evicts batch requests that waited too long in its queue. Batch already on a model server finishes, and every slot that frees goes to chat. Rejected work returns to PostgreSQL and retries with exponential backoff. The gate reads Prometheus a little late, so the router catches the overshoot.','From the flow-control guide, scenario 3, and the llm-d-async retry rules.']:['No chat spike','With the spike turned off, batch keeps the spare capacity and nothing is shed. Turn the spike back on to see backpressure.',''],
+ o.crash?['A processor dies and the job resumes','Processor A disappears. The dispatcher keeps working from PostgreSQL, so inference continues and results wait in the result queue. When A\'s lease runs out (5 minutes by default), batch-gc requeues the job with a new epoch. Processor B skips every checkpointed request and re-sends the rest with the same IDs; duplicate results are dropped when they are committed. If a dispatcher dies instead, a peer takes its queue partitions after 30 seconds and resends what it had in flight.','From the resumable-jobs design and the SQL transport docs.']:['No crash this time','Processor A keeps its lease and renews it every half interval. Turn on Crash a processor to watch a resume.',''],
+ o.tight?['The deadline arrives first','The completion window runs out with work still queued. Requests past their deadline come back as DEADLINE_EXCEEDED, still-pending requests are cancelled, and the job ends as expired, keeping every result it already checkpointed.','From the llm-d-async retry rules and the batch dispatcher\'s cancel path.']:['The deadline gets closer','Each request tells the router how long is left before the job\'s deadline, in x-llm-d-slo-ttft-ms, and the batch band orders by that deadline, so the most urgent work goes first. Rate limits and server errors are retried until the deadline; a bad request goes straight to the error file.','From the flow-control guide and the llm-d-async error categories.'],
+ s&&s.status=='expired'?['The job ends as expired','The output file holds every result that made it, and the error file covers the rest, so output lines plus error lines always equal the number of requests.','']:['The job finishes','Once the last result is in, the processor streams the checkpoints into one output file plus an error file, so output lines plus error lines always equal the number of requests. The job is completed.','From the resumable-jobs design.']];
+ return N[i]}
+function frame(ts){const dt=Math.min(0.1,(ts-last)/1000||0);last=ts;
+ if(playing){acc+=dt;while(acc>=0.1){acc-=0.1;const prev={podsB:s.podsB};s.step();events(prev);if(s.t>=56)reset(0)}}
+ for(const p of parts)p.t+=dt/p.dur;parts=parts.filter(p=>p.t<1);
+ partG.innerHTML=parts.map(p=>{const e=p.t*p.t*(3-2*p.t);return `<circle cx="${p.x0+(p.x1-p.x0)*e}" cy="${p.y0+(p.y1-p.y0)*e}" r="4" class="${p.cls}"/>`}).join('');
+ for(const t of toasts)t.life-=dt;toasts=toasts.filter(t=>t.life>0).slice(-1);
+ toastG.innerHTML=toasts.map((t,i)=>`<text x="${t.x}" y="${t.y-i*0}" class="toast" style="opacity:${Math.min(1,t.life)}">${t.str}</text>`).join('');
+ if(playing)render();requestAnimationFrame(frame)}
+$('sPlay').addEventListener('click',()=>{playing=!playing;$('sPlay').textContent=playing?'Pause':'Play'});
+$('sRestart').addEventListener('click',()=>reset(0));
+$('phases').addEventListener('click',e=>{const b=e.target.closest('button');if(b)reset(phases[+b.dataset.i][0]+0.5)});
+for(const id of ['oSpike','oCrash','oTight'])$(id).addEventListener('change',()=>reset(0));
+$('sPlay').textContent=playing?'Pause':'Play';
+reset(reduce?14:0);requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
