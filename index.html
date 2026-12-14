@@ -299,19 +299,21 @@ button.btn.p{background:var(--pink);color:#fff}
     asyncConfig:
       inferenceGateway:
         url: http://llm-d-router.llm-d.svc:8000
-      concurrency: 8                # workers when a pool sets none
+      concurrency: 8                # default 8, concurrent requests dispatched
       drainTimeout: 2m              # wait for in-flight work on shutdown
       gateWaitTimeout: 90s          # max wait at a pool gate, then re-enqueue
       resultPollTimeout: 30s        # processor wait for each result
       prometheusURL: http://prometheus.monitoring.svc:9090
       prometheusCacheTTL: 30s       # reuse a gate reading this long
       sql:
-        maxConnections: 8           # default 8, per processor replica
+        maxConnections: 8           # default 8, Batch Gateway processor pool;
+                                    # the dispatcher has its own
         pollIntervalMs: 1000        # default 1000
-        batchSize: 10               # default 10, requests per poll
-        resultBatchSize: 50         # optional, results per transaction
-        leaseTTLSeconds: 30         # optional, partition lease expiry
-        handoffTimeoutSeconds: 10   # optional, graceful partition handoff
+        batchSize: 10               # default 10, requests per poll cycle
+        resultBatchSize: 32         # llm-d-async default 32, results per write
+        leaseTTLSeconds: 30         # llm-d-async default 30, partition takeover
+        handoffTimeoutSeconds: 900  # llm-d-async default 900, keep above
+                                    # gate wait + request timeout
         queuesConfig:
         - name: llm-d-async:requests:llama-pool
           workerPoolID: llama-workers   # default "default"
@@ -342,7 +344,7 @@ button.btn.p{background:var(--pink);color:#fff}
         caCertKey: ca.crt
         certKey: tls.crt            # mTLS, with keyKey
         keyKey: tls.key</pre>
-<p class="note" style="margin-top:8px">Values marked optional have no default in the CRD; the numbers shown are examples. Leave <code>queuesConfig</code> out and the operator makes one queue per <code>modelGateways</code> entry.</p>
+<p class="note" style="margin-top:8px">resultBatchSize, leaseTTLSeconds and handoffTimeoutSeconds have no default in the CRD; the values shown are llm-d-async's documented defaults. The job's SLO is not a queue setting: it is the batch's <code>completion_window</code>, counted from when the job was created. Leave <code>queuesConfig</code> out and the operator makes one queue per <code>modelGateways</code> entry.</p>
 </div>
 <div>
 <h3>Gates you can put on a PostgreSQL queue</h3>
