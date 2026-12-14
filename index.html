@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>llm-d Batch Gateway</title>
+<meta name="description" content="How llm-d Batch Gateway runs OpenAI-style batch jobs on Kubernetes: async dispatch on PostgreSQL, flow control that lets chat traffic go first, resumable jobs and SLO deadlines.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/">
+<meta property="og:title" content="llm-d Batch Gateway, explained">
+<meta property="og:description" content="Follow one batch job through a chat traffic spike, a crash and its deadline. Async dispatch on PostgreSQL, flow control, resumable jobs, and the Open Data Hub operator.">
+<meta property="og:image" content="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Animation of a batch job sharing GPUs with chat traffic in llm-d Batch Gateway">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="claude:search" content="A project page for llm-d Batch Gateway with async dispatch on PostgreSQL, an open source OpenAI-compatible batch inference API for Kubernetes, and its Open Data Hub operator. It shows the request pipeline, an animated walk-through of one job through a chat spike with backpressure, shedding, eviction, retries, a processor crash and resume, and its SLO deadline, a live simulation comparing dispatch gates against a chat traffic spike, a full annotated queue configuration reference, the job lifecycle, quick start commands and deployment paths. Looks like an open source project landing page in pale ice blue, dark ink and hot pink.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
@@ -164,6 +174,9 @@ button.btn.p{background:var(--pink);color:#fff}
 .odhd ul{margin:4px 0 0 18px;padding:0}.odhd pre{margin-top:10px}
 .otag{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--bg);color:var(--soft)}
 @media(max-width:860px){.odh{grid-template-columns:minmax(0,1fr)}.odhd{position:static}}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:12px;overflow:hidden}
+.seg button{min-height:44px;padding:0 16px;border:0;background:transparent;color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
+.seg button[aria-checked=true]{background:var(--ink);color:var(--bg)}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -177,7 +190,7 @@ button.btn.p{background:var(--pink);color:#fff}
 <a href="#life">Job lifecycle</a>
 <a href="#start">Quick start</a>
 <a href="#deploy">Deploy</a>
-<a href="#odh">Open Data Hub</a>
+<a href="#odh">Install</a>
 </div></nav>
 
 <header class="band"><div class="wrap hero">
@@ -419,9 +432,11 @@ oc get llmbatchgateway             # Ready, AsyncProcessorAvailable, ...</pre>
 </div></section>
 
 <section class="band" id="odh"><div class="wrap">
-<h2>Where the operator fits in Open Data Hub</h2>
-<p>Turn it on in the DataScienceCluster with <code>aigateway.batchGateway.managementState: Managed</code>, then create an LLMBatchGateway. Pick a step to see what each piece does and what it creates, or play the install from the top.</p>
-<div class="sbar"><button type="button" class="btn p" id="odhPlay">Play the install</button></div>
+<h2>Install it, upstream or downstream</h2>
+<p id="odhIntro"></p>
+<div class="sbar">
+<div class="seg" role="radiogroup" aria-label="Install path"><button type="button" role="radio" data-p="up">Upstream: Helm</button><button type="button" role="radio" data-p="down">Downstream: ODH operator</button></div>
+<button type="button" class="btn p" id="odhPlay">Play the install</button></div>
 <div class="odh">
 <div class="odhmap" id="odhmap" role="tablist" aria-label="Install steps"></div>
 <div class="odhd" id="odhd" role="tabpanel" aria-live="polite"></div>
@@ -431,7 +446,7 @@ oc get llmbatchgateway             # Ready, AsyncProcessorAvailable, ...</pre>
 <thead><tr><th></th><th>Upstream llm-d</th><th>ODH operator</th></tr></thead>
 <tbody id="diffs"></tbody>
 </table>
-<p class="note" style="margin-top:10px">Steps follow the operator's ODH installation guide and README.</p>
+<p class="note" style="margin-top:10px">Upstream steps follow the Batch Gateway guide for Kubernetes, whose example uses Redis queues; the PostgreSQL variant shown here comes from the llm-d-async chart values. Downstream steps follow the operator's Open Data Hub installation guide.</p>
 </div></section>
 
 <footer class="band"><div class="wrap">
@@ -509,16 +524,50 @@ spec:
 {who:'op',name:'llm-d-batch-gateway-operator',sub:'sub-module operator',does:'Renders the batch-gateway Helm chart, from the opendatahub-io fork at a pinned commit, and the llm-d-async chart inside the cluster. It sets owner references and applies every object with server-side apply, then keeps them in sync.',makes:['Status: Ready, APIServerAvailable, ProcessorAvailable, GCAvailable, AsyncProcessorAvailable'],cmd:'oc describe llmbatchgateway -n batch-api'},
 {who:'run',name:'Running gateway',sub:'API server, processor, garbage collector, async processor',does:'The API server takes /v1/files and /v1/batches calls. The processor turns jobs into queued requests and checkpoints results. The garbage collector cleans up and requeues orphaned jobs. The async processor, llm-d-async, dispatches queued requests through its gates.',makes:['apiserver, processor, gc and async processor Deployments with their Services'],cmd:'oc get pods -n batch-api'},
 {who:'dep',name:'What you bring',sub:'PostgreSQL, object storage, llm-d Router',does:'The operator does not install these. PostgreSQL holds jobs and, on the SQL transport, the async queues. Files live in S3-compatible storage or GCS. Requests go to your llm-d Router and its inference pool. The dev setup script installs PostgreSQL and SeaweedFS for testing only.',makes:['Nothing: these are yours to run'],cmd:'oc get secret batch-gateway-secrets -n batch-api'}];
+const up=[
+{who:'you',name:'Platform pieces',sub:'cert-manager, Istio, Kuadrant, a Gateway',does:'The guide starts with cert-manager for TLS, Istio for the Gateway, and Kuadrant (Authorino and Limitador) for authentication, authorization and rate limits. Then it creates the external Gateway and its certificate.',makes:['cert-manager, istiod and the Kuadrant operator','An external Gateway with TLS'],cmd:'kubectl get gateway -A'},
+{who:'you',name:'llm-d model',sub:'InferencePool, llm-d Router, vLLM',does:'Deploy your model with llm-d. For batch to step aside, turn on flow control and create a batch-sheddable InferenceObjective at priority -1.',makes:['InferencePool, the Router (EPP) and vLLM pods','InferenceObjective batch-sheddable'],cmd:'kubectl get inferencepool,inferenceobjective -n llm'},
+{who:'you',name:'Internal Gateway',sub:'ClusterIP only, for batch traffic',does:'Batch requests go through a separate ClusterIP Gateway, so they skip the external token rate limit but still pass model-level authorization.',makes:['A Gateway with no external IP'],cmd:'kubectl get gateway -n istio-ingress'},
+{who:'dep',name:'PostgreSQL, storage, Secret',sub:'what Batch Gateway needs',does:'Install PostgreSQL and S3-compatible storage (the guide uses SeaweedFS for demos), then create batch-gateway-secrets. Its postgresql-url key serves both the job tables and, on the SQL transport, the async queues. The pods create the schema themselves through a migrate initContainer.',makes:['PostgreSQL, SeaweedFS','Secret batch-gateway-secrets'],yaml:`kubectl create secret generic batch-gateway-secrets \\
+  --from-literal=postgresql-url="postgresql://...:5432/batch" \\
+  --from-literal=s3-secret-access-key="..."`,cmd:'kubectl get secret batch-gateway-secrets -n batch-api'},
+{who:'dep',name:'Prometheus',sub:'only for Prometheus-based gates',does:'The prometheus-budget gate reads Router and vLLM metrics from Prometheus. Skip this with a gate such as endpoint-scrape or constant.',makes:['A Prometheus scraping the Router and vLLM'],cmd:'kubectl get deploy prometheus -n llm'},
+{who:'op',name:'llm-d-async chart',sub:'the dispatcher',does:'Install the dispatcher from its own chart. Set the transport to sql and point it at the same Secret, then give each queue its gate.',makes:['dispatcher-llm-d-async Deployment'],yaml:`helm upgrade --install dispatcher oci://ghcr.io/llm-d/charts/llm-d-async \\
+  -n batch-api -f dispatcher-values.yaml
+
+# dispatcher-values.yaml
+ap:
+  transport: sql
+  transportConfig:
+    urlSecret: {name: batch-gateway-secrets, key: postgresql-url}
+    queues:
+    - queue_name: llm-d-async:requests:llama-pool
+      gate_type: prometheus-budget`,cmd:'kubectl rollout status deploy/dispatcher-llm-d-async -n batch-api'},
+{who:'op',name:'batch-gateway chart',sub:'API server, processor, garbage collector',does:'Install Batch Gateway in async mode on the SQL transport, mapping each model to its InferencePool and the batch-sheddable objective.',makes:['apiserver, processor and gc Deployments'],yaml:`helm upgrade --install batch-gateway ./charts/batch-gateway -n batch-api \\
+  --set global.secretName=batch-gateway-secrets \\
+  --set global.dbClient.type=postgresql \\
+  --set processor.config.dispatchMode=async \\
+  --set processor.config.asyncDispatch.transport=sql \\
+  --set processor.config.modelGateways.llama-3.inferencePoolName=llama-pool \\
+  --set processor.config.modelGateways.llama-3.inferenceObjective=batch-sheddable`,cmd:'kubectl get pods -n batch-api'},
+{who:'you',name:'Routes and policies',sub:'HTTPRoute, AuthPolicy, RateLimitPolicy',does:'Expose /v1/batches and /v1/files through the external Gateway, with Kuadrant policies for who may call them and how often.',makes:['HTTPRoute and Kuadrant policies for the batch API'],cmd:'kubectl get httproute,authpolicy -n batch-api'},
+{who:'run',name:'Running gateway',sub:'same services as downstream',does:'You end up with the same four services the operator deploys: API server, processor, garbage collector and the llm-d-async dispatcher.',makes:['A working /v1/batches endpoint'],cmd:'kubectl get pods -n batch-api'}];
+const intro={up:'Upstream llm-d ships Helm charts and no operator, so you install the pieces yourself. Pick a step, or play the install from the top.',down:'In Open Data Hub, turn it on in the DataScienceCluster, then create an LLMBatchGateway, and the operators install the rest. Pick a step, or play the install from the top.'};
+const paths={up,down:odh};let cur='up',steps=up;
 const om=$('odhmap'),od=$('odhd');let osel=0,otimer=null;
-om.innerHTML=odh.map((n,i)=>`<button type="button" role="tab" class="on-${n.who}" data-i="${i}"><b>${n.name}</b><small>${n.sub}</small></button>`).join('');
-function oshow(i){osel=i;for(const b of om.children)b.setAttribute('aria-selected',b.dataset.i==i);const n=odh[i];
- const tag={you:'You do this',op:'Operator',run:'Result',dep:'Outside the operator'}[n.who];
+function opath(k){cur=k;steps=paths[k];stopPlay();$('odhIntro').textContent=intro[k];
+ for(const b of document.querySelectorAll('.seg button'))b.setAttribute('aria-checked',b.dataset.p==k);
+ om.innerHTML=steps.map((n,i)=>`<button type="button" role="tab" class="on-${n.who}" data-i="${i}"><b>${n.name}</b><small>${n.sub}</small></button>`).join('');oshow(0)}
+function stopPlay(){if(otimer){clearInterval(otimer);otimer=null}$('odhPlay').textContent='Play the install'}
+document.querySelector('.seg').addEventListener('click',e=>{const b=e.target.closest('button');if(b)opath(b.dataset.p)});
+function oshow(i){osel=i;for(const b of om.children)b.setAttribute('aria-selected',b.dataset.i==i);const n=steps[i];
+ const tag=(cur=='up'?{you:'You do this',op:'Helm chart',run:'Result',dep:'Dependency'}:{you:'You do this',op:'Operator',run:'Result',dep:'Outside the operator'})[n.who];
  od.innerHTML=`<span class="otag">${tag}</span><h3>${n.name}</h3><p>${n.does}</p><h4>Creates</h4><ul>${n.makes.map(m=>`<li>${m}</li>`).join('')}</ul>${n.yaml?`<pre>${n.yaml}</pre>`:''}<div class="codehead"><span>Check it</span></div><pre>${n.cmd}</pre>`}
-om.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;clearInterval(otimer);otimer=null;$('odhPlay').textContent='Play the install';oshow(+b.dataset.i)});
-om.addEventListener('keydown',e=>{if(e.key!='ArrowDown'&&e.key!='ArrowUp')return;e.preventDefault();const i=(osel+(e.key=='ArrowDown'?1:odh.length-1))%odh.length;oshow(i);om.children[i].focus()});
-$('odhPlay').addEventListener('click',()=>{if(otimer){clearInterval(otimer);otimer=null;$('odhPlay').textContent='Play the install';return}
- let i=0;oshow(0);$('odhPlay').textContent='Stop';otimer=setInterval(()=>{i++;if(i>=odh.length){clearInterval(otimer);otimer=null;$('odhPlay').textContent='Play the install';return}oshow(i)},2600)});
-oshow(0);
+om.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;stopPlay();oshow(+b.dataset.i)});
+om.addEventListener('keydown',e=>{if(e.key!='ArrowDown'&&e.key!='ArrowUp')return;e.preventDefault();const i=(osel+(e.key=='ArrowDown'?1:steps.length-1))%steps.length;oshow(i);om.children[i].focus()});
+$('odhPlay').addEventListener('click',()=>{if(otimer){stopPlay();return}
+ let i=0;oshow(0);$('odhPlay').textContent='Stop';otimer=setInterval(()=>{i++;if(i>=steps.length){stopPlay();return}oshow(i)},2600)});
+opath('up');
 for(const b of document.querySelectorAll('button.copy')){b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText($(b.dataset.for).textContent);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}setTimeout(()=>b.textContent='Copy',1600)})}
 
 const presets=[
