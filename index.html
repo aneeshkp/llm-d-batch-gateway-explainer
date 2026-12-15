@@ -267,7 +267,7 @@ ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft
 <div class="grid">
 <div class="card"><h3>1. Batch band is full</h3><p>A new batch request arrives while the batch band is at its maxBytes or maxRequests limit. The router answers 429 right away with the reason <code>rejected-saturated</code> and a Retry-After hint. The request never reaches a GPU.</p></div>
 <div class="card"><h3>2. Waited past its queue TTL</h3><p>While saturation stays at 1.0, chat goes first and batch waits in its band. A request that waits longer than its queue TTL gets 429 <code>rejected-ttl-expired</code>, or 503 <code>rejected-no-endpoints</code> if the pool has no endpoints. The TTL comes from the band's <code>defaultRequestTTL</code>, else the global one (60s by default).</p></div>
-<div class="card"><h3>3. Evicted while running</h3><p>Only with <code>enableEviction: true</code>. When chat is blocked by saturation, the router cuts off batch that is already generating on a model server. Envoy resets the connection, the server aborts the request and frees its KV cache, and the client gets 429 <code>evicted</code>. The tokens generated so far are lost.</p></div>
+<div class="card"><h3>3. Evicted while running</h3><p>Only with <code>enableEviction: true</code>. When chat is blocked by saturation, the router cuts off batch that is already generating on a model server. Envoy resets the connection, the server aborts the request and frees its KV cache, and the client gets 429 <code>evicted</code>. The tokens generated so far are lost, though the prompt's KV cache may survive for a while (below).</p></div>
 </div>
 <div class="qref">
 <div>
@@ -284,6 +284,16 @@ ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft
 <li>llm-d-async reads every 429 as RATE_LIMIT, which is retryable, and keeps the drop reason with the error.</li>
 <li>It backs off exponentially, honours Retry-After up to half the time left, and keeps retrying until the request's deadline.</li>
 <li>If the deadline passes, the last 429 goes to the error file. The batch processor and its lease never notice the retries.</li>
+</ul>
+<h3>What happens to the KV cache it computed</h3>
+<ul class="ev">
+<li><b>On the GPU:</b> vLLM frees the request's blocks, but every full block keeps its prefix-cache hash and goes to the back of the free list, so it is reused last. Only the last, partly filled block is lost straight away.</li>
+<li><b>On the retry:</b> the retry sends the same prompt, so it can skip prefill for every prompt block still cached on that pod. Tokens it had already generated are not reused; it generates them again.</li>
+<li><b>How long it stays:</b> there is no timer. A freed block stays cached until vLLM needs a free block and this one is the oldest in line; then its hash is dropped. A pod restart or a prefix-cache reset clears everything.</li>
+<li><b>So the retry often recomputes:</b> eviction fires because the pool is full, so chat takes free blocks quickly, and the retry first waits out a backoff of seconds. If the blocks are gone, the retry runs prefill again from scratch. Treat the reuse as a bonus, not a guarantee.</li>
+<li><b>With CPU offloading:</b> by default vLLM copies prompt blocks to CPU as it computes them, so they outlive the GPU copy and the retry can load them from CPU on the same pod. The CPU tier has no timer either: it drops the least recently used blocks (or uses ARC, if configured) only when it needs room.</li>
+<li><b>Back to the same pod:</b> the precise prefix-cache scorer follows vLLM's KV events, and freed blocks count as cached until vLLM reuses them, so it can send the retry back. The approximate scorer drops that pod's entries for a request evicted before any response reached the router, which is the normal case for a batch request, so it won't.</li>
+<li><b>Picking victims:</b> this is why the router evicts the most recently started request first: it has built up the least KV cache.</li>
 </ul>
 <p class="note">One gap: Batch Gateway doesn't send <code>x-llm-d-inference-ttl</code>, so batch gets the band's TTL. The SLO header <code>x-llm-d-slo-ttft-ms</code> only orders the batch band. Also, the Batch Gateway flow-control guide says batch is rejected at admission when saturated; in the router code that is the path used only when flow control is off.</p>
 </div>
@@ -307,7 +317,9 @@ ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft
 <tr><td>pkg/epp/framework/plugins/flowcontrol/eviction/</td><td>Priority below 0 filter, lowest-then-newest order</td></tr>
 <tr><td>pkg/epp/handlers/server.go</td><td>Ends the evicted request with 429</td></tr>
 <tr><td>pkg/epp/requestcontrol/admission.go</td><td>429 and 503 reasons for full bands and TTL</td></tr>
+<tr><td>.../dataproducer/approximateprefix/plugin.go, preciseprefixcache/prerequest.go</td><td>What the prefix-cache scorers do after an eviction</td></tr>
 <tr><td>llm-d-async pkg/asyncworker/</td><td>429 as RATE_LIMIT, retry until the deadline</td></tr>
+<tr><td>vLLM vllm/v1/core/block_pool.py</td><td>Freed blocks keep their prefix-cache hash</td></tr>
 </tbody></table>
 </div>
 </div>
