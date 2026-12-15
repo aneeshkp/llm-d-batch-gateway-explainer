@@ -198,6 +198,21 @@ ol.rsteps{margin:18px 0 0;padding-left:22px}ol.rsteps li{margin:0 0 10px;line-he
 .wkpl{font-size:13px;color:var(--soft);margin:3px 0 8px 86px}.wkchat{border-color:#ff2e7e}.wkasync{font-size:14px;min-height:22px}
 ol.wksteps{margin:0;padding-left:22px}ol.wksteps li{margin:0 0 6px}ol.wksteps button{all:unset;cursor:pointer;display:block;padding:6px 8px;border-radius:8px;line-height:1.5;font-size:15px;color:var(--soft)}
 ol.wksteps li.past button{color:var(--ink);opacity:.75}ol.wksteps li.cur button{color:var(--ink);background:rgba(127,127,127,.15);font-weight:600}ol.wksteps button:focus-visible{outline:2px solid var(--ink)}
+/* series footer */
+footer .series{flex:1 1 100%;padding-bottom:26px;margin-bottom:8px;border-bottom:1px solid #1d4a5c}
+footer .series-k{margin:0 0 12px;color:#9fc3d0;font-size:14px;letter-spacing:.02em}
+footer .series-k b{color:var(--ice);font-family:'Space Grotesk',Inter,sans-serif;font-size:17px;letter-spacing:0}
+footer .series ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+footer .series a{display:flex;gap:12px;align-items:flex-start;height:100%;box-sizing:border-box;padding:14px 16px;border:1px solid #1d4a5c;border-radius:12px;background:#0b3242;color:var(--ice);text-decoration:none;transition:border-color .15s}
+footer .series a:hover,footer .series a:focus-visible{border-color:#9fc3d0}
+footer .series a[aria-current=page]{border:2px solid var(--pink);padding:13px 15px}
+footer .series .sn{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1px solid #9fc3d0;font:600 14px Inter,sans-serif}
+footer .series a[aria-current=page] .sn{background:var(--pink);border-color:var(--pink);color:#fff}
+footer .series .st2{display:flex;flex-direction:column;gap:2px;min-width:0}
+footer .series .st2 b{font-size:16px}
+footer .series .st2 small{color:#9fc3d0;font-size:14px;line-height:1.45}
+footer .series .here{display:inline-block;align-self:flex-start;margin-top:6px;padding:1px 9px;border-radius:999px;background:var(--pink);color:#fff;font:600 12px Inter,sans-serif}
+@media(max-width:760px){footer .series ol{grid-template-columns:minmax(0,1fr)}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -614,6 +629,14 @@ oc get llmbatchgateway             # Ready, AsyncProcessorAvailable, ...</pre>
 </div></section>
 
 <footer class="band"><div class="wrap">
+<div class="series" role="navigation" aria-label="llm-d, explained series">
+<p class="series-k">This page is part of a series: <b>llm-d, explained</b></p>
+<ol>
+<li><a href="https://aneeshkp.github.io/llm-d-router-explainer/"><span class="sn">1</span><span class="st2"><b>llm-d Router</b><small>How each request gets sent to the right model server</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/kv-caching-offloading-explainer/"><span class="sn">2</span><span class="st2"><b>KV cache offloading</b><small>How KV cache lives beyond GPU memory, and how the router finds it</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/" aria-current="page"><span class="sn">3</span><span class="st2"><b>Batch Gateway</b><small>How huge batch jobs share GPUs with chat traffic</small><span class="here">You are here</span></span></a></li>
+</ol>
+</div>
 <div>
 <b style="font-family:'Space Grotesk';font-size:20px">llm-d Batch Gateway</b>
 <p style="color:#9fc3d0;margin-top:6px">Apache 2.0. Built by the llm-d community.</p>
