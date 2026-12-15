@@ -289,7 +289,7 @@ ol.wksteps li.past button{color:var(--ink);opacity:.75}ol.wksteps li.cur button{
 <div class="card"><h3>3. Evicted while running</h3><p>Only with <code>enableEviction: true</code>. When chat is blocked by saturation, the router cuts off batch that is already generating on a model server. Envoy resets the connection, the server aborts the request and frees its KV cache, and the client gets 429 <code>evicted</code>. The tokens generated so far are lost, though the prompt's KV cache may survive for a while (below).</p></div>
 </div>
 <h3 style="margin-top:30px">One request, eviction off vs on</h3>
-<p>A batch request asks the model to summarize a 6,000-token document, with <code>max_tokens</code> 1000. It is partway through its answer when chat fills the pod. Pick a setting and play it, or click a step.</p>
+<p>A batch request asks the model to summarize a 6,000-token document, with <code>max_tokens</code> 1000. It is 90% through its answer when chat fills the pod. Pick a setting and play it, or click a step.</p>
 <div class="wkbar"><div class="seg" id="wkSeg" role="radiogroup" aria-label="Eviction setting"><button type="button" role="radio" data-m="off" aria-checked="true">Eviction off (default)</button><button type="button" role="radio" data-m="on" aria-checked="false">Eviction on</button></div><button type="button" class="btn wkplay" id="wkPlay">Play</button></div>
 <div class="wk">
 <div class="wkview" aria-live="polite">
@@ -309,7 +309,7 @@ ol.wksteps li.past button{color:var(--ink);opacity:.75}ol.wksteps li.cur button{
 <table class="diff qlim" style="margin-top:22px"><thead><tr><th></th><th>Eviction off (default)</th><th>Eviction on</th></tr></thead><tbody>
 <tr><td>Running batch</td><td>Keeps going until it finishes</td><td>Cut off; the model server aborts it</td></tr>
 <tr><td>Chat</td><td>Waits at the front of the router's queue for the first free room</td><td>Starts as soon as the batch request is cut off</td></tr>
-<tr><td>Answer tokens so far</td><td>Kept</td><td>Lost; the retry generates the answer again from the first token</td></tr>
+<tr><td>Answer tokens so far</td><td>Kept</td><td>Lost with their KV; the retry generates the answer again from the first token</td></tr>
 <tr><td>Prompt KV cache</td><td>Used to the end</td><td>Freed but still cached; the retry reuses whatever chat hasn't overwritten and recomputes the rest</td></tr>
 <tr><td>What llm-d-async sees</td><td>One complete response</td><td>429 <code>evicted</code>, then a retry after backoff</td></tr>
 <tr><td>Queued batch</td><td colspan="2">Waits in the batch band either way; 429 if the band is full or it waits past its TTL, then retried with nothing lost</td></tr>
@@ -343,6 +343,14 @@ ol.wksteps li.past button{color:var(--ink);opacity:.75}ol.wksteps li.cur button{
 <li>llm-d-async reads every 429 as RATE_LIMIT, which is retryable, and keeps the drop reason with the error.</li>
 <li>It backs off exponentially, honours Retry-After up to half the time left, and keeps retrying until the request's deadline.</li>
 <li>If the deadline passes, the last 429 goes to the error file. The batch processor and its lease never notice the retries.</li>
+</ul>
+<h3>Why the answer builds KV cache too</h3>
+<ul class="ev">
+<li><b>It is how generation works:</b> to write answer token 901, the model reads the KV of the whole prompt plus answer tokens 1 to 900. So every answer token adds its own KV as it is generated. That KV is working memory for this one request, not a saved result.</li>
+<li><b>Evicted at 90%:</b> the pod aborts the request, and the 900 answer tokens and their KV go with it. The 429 the router sends has only an error message in its body, no partial answer, so llm-d-async has nothing to keep.</li>
+<li><b>The retry starts over:</b> llm-d-async resends the original request, prompt only. The pod can reuse prompt KV that is still cached, then generates the answer again from token 1.</li>
+<li><b>The old answer's KV can't help:</b> vLLM looks for cached blocks only along the request's prompt, and the retry's prompt ends where the original prompt ended. Blocks that held the old answer are never matched, even if they are still cached.</li>
+<li><b>So the trade is:</b> eviction on throws away all the decode work done so far to let chat in now; eviction off lets the batch request finish and makes chat wait.</li>
 </ul>
 <h3>What happens to the KV cache it computed</h3>
 <ul class="ev">
@@ -974,31 +982,32 @@ reset(reduce?14:0);requestAnimationFrame(frame);
 const $=id=>document.getElementById(id);if(!$('wkSteps'))return;
 const S={off:[
 [0,'Prefill: the pod reads the 6,000-token prompt and builds its KV cache.'],
-[5,'The pod generates the answer token by token and keeps it in memory. Nothing is sent back yet.'],
-[20,'A chat spike fills the pod. The router holds chat at the front of its queue and leaves the running batch request alone.'],
+[5,'The pod generates the answer token by token. Each new token adds its own KV, and the next token reads all of it. Nothing is sent back yet.'],
+[40,'At 875 tokens a chat spike fills the pod. The router holds chat at the front of its queue and leaves the running batch request alone.'],
 [45,'The batch request reaches 1,000 tokens. llm-d-async gets one complete response and the pod frees its KV blocks.'],
-[46,'Chat gets that room and starts. Batch lost nothing; chat waited for it.']],
+[46,'Chat gets that room and starts. Batch lost nothing; chat waited a few seconds.']],
 on:[
 [0,'Prefill: the pod reads the 6,000-token prompt and builds its KV cache.'],
-[5,'The pod generates the answer token by token and keeps it in memory. Nothing is sent back yet.'],
-[20,'A chat spike fills the pod. Chat waits at the front of the router\'s queue.'],
-[22,'enableEviction is on, so the router cuts the batch request off. The pod aborts it, and llm-d-async gets 429 evicted. The 375 answer tokens are gone.'],
-[23,'Chat starts right away. It takes some of the freed blocks, which drops their cached prompt.'],
-[33,'After its backoff, llm-d-async retries with the original request only. The pod reuses the prompt blocks still cached and recomputes the rest.'],
-[36,'The answer starts again from the first token. Those 375 tokens are paid for twice, and with sampling they may come out different.'],
-[76,'The retry finishes and llm-d-async gets the complete response. Batch took longer; chat didn\'t wait.']]};
-const END={off:58,on:80};let mode='off',t=0,timer=null;
+[5,'The pod generates the answer token by token. Each new token adds its own KV, and the next token reads all of it. Nothing is sent back yet.'],
+[40,'At 875 tokens a chat spike fills the pod. Chat waits at the front of the router\'s queue.'],
+[41,'enableEviction is on, so the router cuts the batch request off at 900 tokens. The pod aborts it, and llm-d-async gets 429 evicted with no partial answer. The 900 answer tokens are gone.'],
+[42,'Chat starts right away. It takes some of the freed blocks, which drops their cached prompt.'],
+[52,'After its backoff, llm-d-async resends the original request. The pod reuses the prompt blocks still cached and recomputes the rest.'],
+[55,'The answer starts again from the first token. All 900 tokens are generated a second time, and with sampling they may come out different.'],
+[95,'The retry finishes and llm-d-async gets the complete response. Batch paid for 1,900 answer tokens; chat didn\'t wait.']]};
+const END={off:58,on:100};let mode='off',t=0,timer=null;
 const fmt=n=>Math.round(n).toLocaleString('en-US');
+const EV=41,CH=42,RT=52,GN=55,DN=95,LOST=900;
 function state(m,t){const s={p:0,pr:0,o:0,lost:0,bs:'',cs:'',q:false,chat:false,a:'',pl:'',ol:''};
  if(m=='off'){s.p=Math.min(1,t/5);s.o=t<5?0:Math.min(1000,(t-5)*25);s.bs=t<5?'prefill':t<45?'generating':'done';
-  s.q=t>=20&&t<46;s.chat=t>=46;s.cs=t>=56?'done':t>=46?'running':'';
+  s.q=t>=40&&t<46;s.chat=t>=46;s.cs=t>=56?'done':t>=46?'running':'';
   s.a=t<45?'Waiting for the response':'Got one complete response';
   s.pl=t<45?fmt(s.p*6000)+' tokens on the GPU':'Freed, still cached until reused';}
- else{ if(t<22){s.p=Math.min(1,t/5);s.o=t<5?0:Math.min(1000,(t-5)*25);s.bs=t<5?'prefill':'generating';s.a='Waiting for the response';s.pl=fmt(s.p*6000)+' tokens on the GPU';}
-  else if(t<33){const c=t<23?1:Math.max(3500/6000,1-(t-23)*0.06);s.p=c;s.lost=375;s.bs='evicted';s.a=t<23?'429 evicted':'Backing off before retry';s.pl='Freed: '+fmt(c*6000)+' still cached';}
-  else{const re=Math.min(1,(t-33)/3);s.p=3500/6000;s.pr=re*2500/6000;s.o=t<36?0:Math.min(1000,(t-36)*25);s.bs=t<36?'prefill again':t<76?'retry generating':'done';
-   s.a=t<76?'Retry sent':'Got one complete response';s.pl='3,500 reused from cache, '+fmt(re*2500)+' of 2,500 recomputed';}
-  s.q=t>=20&&t<23;s.chat=t>=23;s.cs=t>=33?'done':t>=23?'running':'';}
+ else{ if(t<EV){s.p=Math.min(1,t/5);s.o=t<5?0:Math.min(1000,(t-5)*25);s.bs=t<5?'prefill':'generating';s.a='Waiting for the response';s.pl=fmt(s.p*6000)+' tokens on the GPU';}
+  else if(t<RT){const c=t<CH?1:Math.max(3500/6000,1-(t-CH)*0.06);s.p=c;s.lost=LOST;s.bs='evicted';s.a=t<CH?'429 evicted, no partial answer':'Backing off before retry';s.pl='Freed: '+fmt(c*6000)+' still cached';}
+  else{const re=Math.min(1,(t-RT)/3);s.p=3500/6000;s.pr=re*2500/6000;s.o=t<GN?0:Math.min(1000,(t-GN)*25);s.bs=t<GN?'prefill again':t<DN?'retry generating':'done';
+   s.a=t<DN?'Retry sent':'Got one complete response';s.pl='3,500 reused from cache, '+fmt(re*2500)+' of 2,500 recomputed';}
+  s.q=t>=40&&t<CH;s.chat=t>=CH;s.cs=t>=RT?'done':t>=CH?'running':'';}
  s.ol=s.lost&&!s.o?fmt(s.lost)+' tokens lost':(fmt(s.o)+' / 1,000 tokens'+(s.lost?' (second try)':''));return s;}
 function draw(){const s=state(mode,t);
  $('wkP').style.width=(s.p*100)+'%';$('wkPr').style.width=(s.pr*100)+'%';$('wkPr').style.left=(s.p*100)+'%';
