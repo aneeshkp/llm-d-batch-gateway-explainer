@@ -181,6 +181,8 @@ ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft
 #evict .qref h3{margin-top:0}
 #evict .gates td:first-child{white-space:normal;overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}#evict .gates td{font-size:14px}
 .qlim td:first-child{white-space:nowrap;font-weight:600}.qlim td{font-size:14.5px}@media(max-width:700px){.qlim td:first-child{white-space:normal}}
+ol.rsteps{margin:18px 0 0;padding-left:22px}ol.rsteps li{margin:0 0 10px;line-height:1.55}
+.rref td:first-child{white-space:normal;overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}.rref td{font-size:14px}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -192,6 +194,7 @@ ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft
 <a href="#how">How it works</a>
 <a href="#flow">Dispatch gates</a>
 <a href="#queues">Queue config</a>
+<a href="#results">Results</a>
 <a href="#life">Job lifecycle</a>
 <a href="#start">Quick start</a>
 <a href="#deploy">Deploy</a>
@@ -447,6 +450,33 @@ ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft
 <p class="note" style="margin-top:10px">The Redis-backed gates (redis, redis-leased-rate, redis-quota) need Redis; on PostgreSQL use sql-quota instead. The PostgreSQL transport is marked experimental in llm-d-async and needs dispatchers on v1.1.0 or later.</p>
 </div>
 </div>
+</div></section>
+
+<section class="band" id="results"><div class="wrap">
+<h2>Where a finished request goes</h2>
+<p>Nothing is streamed. The model server still generates token by token, but each batch request runs without streaming, so it comes back once, as one complete response. Nothing is written to PostgreSQL or object storage while tokens are being generated.</p>
+<ol class="rsteps">
+<li><b>No streaming in:</b> the processor rejects any input line with <code>"stream": true</code> and writes it to the error file with "streaming is not supported in batch requests".</li>
+<li><b>One response back:</b> llm-d-async waits for the model server to finish, then reads the whole response body at once, up to its maximum response size.</li>
+<li><b>One row in PostgreSQL:</b> in a single transaction, llm-d-async deletes the request's row from <code>async_requests</code> and inserts the full response as one row in <code>async_results</code>. A stale dispatcher cannot write here, because the delete checks its partition epoch.</li>
+<li><b>Picked up in groups:</b> the processor claims up to <code>result_batch_size</code> results per poll (32 by default) with a lease. That count is whole responses, not chunks of one.</li>
+<li><b>One object per request:</b> each response is saved as its own object in S3 or GCS, then its <code>batch_entries</code> row is marked completed or failed with the object's key, size and SHA-256. Only then is the <code>async_results</code> row deleted, so a crash in between means it is delivered again, and the first saved result wins.</li>
+<li><b>Output file at the end:</b> when every request is done, the finalizer reads the objects in input order and writes the output and error files.</li>
+</ol>
+<h3 style="margin-top:28px">What lives where</h3>
+<table class="diff qlim"><thead><tr><th>Store</th><th>What it holds</th></tr></thead><tbody>
+<tr><td>PostgreSQL</td><td>Jobs (<code>batch_items</code>), with status and progress counts updated every second; one small row per request (<code>batch_entries</code>) with its status, attempts and result key, but not the response text; the llm-d-async queues, where a response sits in <code>async_results</code> only until the processor has saved it.</td></tr>
+<tr><td>S3 or GCS</td><td>The input file, one result object per finished request, and the final output and error files.</td></tr>
+</tbody></table>
+<table class="diff gates rref" style="margin-top:18px"><thead><tr><th>Where it lives</th><th>What it does</th></tr></thead><tbody>
+<tr><td>llm-d-batch-gateway/internal/processor/worker/preprocessor.go</td><td>Rejects <code>stream: true</code> lines</td></tr>
+<tr><td>llm-d-async/pkg/asyncworker/http_client.go</td><td>Reads the whole response body</td></tr>
+<tr><td>llm-d-async/producer-sql/sqlqueue/store.go, migrations 0001 and 0002</td><td><code>async_results</code>, and how results are claimed and acknowledged</td></tr>
+<tr><td>llm-d-batch-gateway/internal/processor/pipeline/result_checkpointer.go</td><td>Saves each result, then acknowledges it</td></tr>
+<tr><td>llm-d-batch-gateway/internal/processor/worker/result_store.go</td><td>Object PUT and the <code>batch_entries</code> update</td></tr>
+<tr><td>llm-d-batch-gateway/internal/processor/pipeline/progress_tracker.go</td><td>Progress counts, every second</td></tr>
+<tr><td>llm-d-batch-gateway/internal/processor/worker/finalizer_resumable.go</td><td>Builds the output and error files</td></tr>
+</tbody></table>
 </div></section>
 
 <section class="band" id="life" style="background:var(--card)"><div class="wrap">
