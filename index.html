@@ -177,6 +177,9 @@ button.btn.p{background:var(--pink);color:#fff}
 .seg{display:inline-flex;border:2px solid var(--ink);border-radius:12px;overflow:hidden}
 .seg button{min-height:44px;padding:0 16px;border:0;background:transparent;color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
 .seg button[aria-checked=true]{background:var(--ink);color:var(--bg)}
+ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft)}ul.ev b{color:var(--ink)}
+#evict .qref h3{margin-top:0}
+#evict .gates td:first-child{white-space:normal;overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}#evict .gates td{font-size:14px}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -184,6 +187,7 @@ button.btn.p{background:var(--pink);color:#fff}
 <nav><div class="wrap">
 <b>Batch Gateway</b>
 <a href="#story">Under load</a>
+<a href="#evict">Eviction</a>
 <a href="#how">How it works</a>
 <a href="#flow">Dispatch gates</a>
 <a href="#queues">Queue config</a>
@@ -247,13 +251,67 @@ button.btn.p{background:var(--pink);color:#fff}
 <label class="tg"><input type="checkbox" id="oSpike" checked> Chat spike</label>
 <label class="tg"><input type="checkbox" id="oCrash" checked> Crash a processor</label>
 <label class="tg"><input type="checkbox" id="oTight"> Tight deadline</label>
+<label class="tg"><input type="checkbox" id="oEvict"> Evict running batch</label>
 </div>
 <div class="stage">
-<div class="scroll"><svg id="scene" viewBox="0 0 1000 430" role="img" aria-label="Animated scene of a batch job: requests wait in a PostgreSQL queue, pass a dispatch gate, enter the llm-d Router's batch priority band and run on three model servers next to chat traffic. Rejected and evicted requests return to the queue to retry. Results are checkpointed to object storage. A processor pod fails and a second one resumes the job."></svg></div>
+<div class="scroll"><svg id="scene" viewBox="0 0 1000 430" role="img" aria-label="Animated scene of a batch job: requests wait in a PostgreSQL queue, pass a dispatch gate, enter the llm-d Router's batch priority band and run on three model servers next to chat traffic. Requests the router turns away with 429, including running ones it evicts, return to the queue to retry. Results are checkpointed to object storage. A processor pod fails and a second one resumes the job."></svg></div>
 <div class="phases" id="phases" role="tablist" aria-label="Moments in the job"></div>
 <div class="narr" aria-live="polite"><h3 id="nTitle"></h3><p id="nText"></p><p class="note" id="nSrc"></p></div>
 </div>
 <p class="note" style="margin-top:12px">Timings are sped up and the numbers are illustrative. The behaviour follows the Batch Gateway flow-control guide and resumable-jobs design, and the llm-d-async transport and retry docs. One thing isn't documented: whether llm-d-async refreshes the x-llm-d-slo-ttft-ms header when it retries a request.</p>
+</div></section>
+
+<section class="band" id="evict" style="background:var(--card)"><div class="wrap">
+<h2>When the router evicts batch</h2>
+<p>The llm-d Router's flow control can turn a batch request away at three points. The first two are always on. The third only happens when you set <code>enableEviction: true</code>. Every one comes back to llm-d-async as an HTTP 429 with a reason in <code>x-llm-d-request-dropped-reason</code>, so it is retried, never written to the error file early.</p>
+<div class="grid">
+<div class="card"><h3>1. Batch band is full</h3><p>A new batch request arrives while the batch band is at its maxBytes or maxRequests limit. The router answers 429 right away with the reason <code>rejected-saturated</code> and a Retry-After hint. The request never reaches a GPU.</p></div>
+<div class="card"><h3>2. Waited past its queue TTL</h3><p>While saturation stays at 1.0, chat goes first and batch waits in its band. A request that waits longer than its queue TTL gets 429 <code>rejected-ttl-expired</code>, or 503 <code>rejected-no-endpoints</code> if the pool has no endpoints. The TTL comes from the band's <code>defaultRequestTTL</code>, else the global one (60s by default).</p></div>
+<div class="card"><h3>3. Evicted while running</h3><p>Only with <code>enableEviction: true</code>. When chat is blocked by saturation, the router cuts off batch that is already generating on a model server. Envoy resets the connection, the server aborts the request and frees its KV cache, and the client gets 429 <code>evicted</code>. The tokens generated so far are lost.</p></div>
+</div>
+<div class="qref">
+<div>
+<h3>How the router picks what to evict</h3>
+<ul class="ev">
+<li><b>When:</b> a dispatch cycle stops at a saturated band, and a higher-priority band has queued work whose ceiling is below the current saturation.</li>
+<li><b>Who can be evicted:</b> only requests with priority below 0, and only below the priority of the band that is waiting. Chat at priority 0 or 100 is never evicted.</li>
+<li><b>Order:</b> lowest priority first, then the most recently started, because it has built up the least KV cache.</li>
+<li><b>How many:</b> enough to cover the gap between saturation and the waiting band's ceiling, estimated from the average request's share, at most 2 per decision.</li>
+<li><b>Pacing:</b> it waits until every evicted request has ended and the freed capacity can show up in metrics before it evicts again, or 10 seconds if confirmation never comes.</li>
+</ul>
+<h3>What Batch Gateway sees</h3>
+<ul class="ev">
+<li>llm-d-async reads every 429 as RATE_LIMIT, which is retryable, and keeps the drop reason with the error.</li>
+<li>It backs off exponentially, honours Retry-After up to half the time left, and keeps retrying until the request's deadline.</li>
+<li>If the deadline passes, the last 429 goes to the error file. The batch processor and its lease never notice the retries.</li>
+</ul>
+<p class="note">One gap: Batch Gateway doesn't send <code>x-llm-d-inference-ttl</code>, so batch gets the band's TTL. The SLO header <code>x-llm-d-slo-ttft-ms</code> only orders the batch band. Also, the Batch Gateway flow-control guide says batch is rejected at admission when saturated; in the router code that is the path used only when flow control is off.</p>
+</div>
+<div>
+<div class="codehead"><span>Router config (EndpointPickerConfig)</span></div>
+<pre id="evcfg">flowControl:
+  enableEviction: true        # off by default; evicts running
+                              # requests with priority &lt; 0
+  defaultRequestTTL: 60s      # default queue-wait bound
+  priorityBands:
+  - priority: 100             # chat: never evicted
+  - priority: -1              # batch: evictable
+    maxBytes: 3Gi             # full band = 429 rejected-saturated
+    defaultRequestTTL: 30s    # batch queue wait before 429
+    orderingPolicyRef: slo-deadline-ordering-policy</pre>
+<div class="codehead"><span>Where it lives in llm-d-router v1.1.0</span></div>
+<table class="diff gates"><tbody>
+<tr><td>pkg/epp/flowcontrol/controller/internal/processor.go</td><td>Head-of-line blocking and the call into reclamation</td></tr>
+<tr><td>pkg/epp/flowcontrol/controller/internal/reclamation.go</td><td>When to evict, how many, pacing</td></tr>
+<tr><td>pkg/epp/flowcontrol/eviction/</td><td>Tracks running requests and sends the eviction signal</td></tr>
+<tr><td>pkg/epp/framework/plugins/flowcontrol/eviction/</td><td>Priority below 0 filter, lowest-then-newest order</td></tr>
+<tr><td>pkg/epp/handlers/server.go</td><td>Ends the evicted request with 429</td></tr>
+<tr><td>pkg/epp/requestcontrol/admission.go</td><td>429 and 503 reasons for full bands and TTL</td></tr>
+<tr><td>llm-d-async pkg/asyncworker/</td><td>429 as RATE_LIMIT, retry until the deadline</td></tr>
+</tbody></table>
+</div>
+</div>
+<p class="note" style="margin-top:12px">Turn on "Evict running batch" in the animation above to see it during the chat spike.</p>
 </div></section>
 
 <section class="band" id="how"><div class="wrap">
@@ -274,7 +332,7 @@ button.btn.p{background:var(--pink);color:#fff}
 <div class="tiles">
 <div><b id="s1"></b><span>batch requests finished</span></div>
 <div><b id="s2"></b><span>moments chat was squeezed</span></div>
-<div><b id="s3"></b><span>batch requests shed and retried</span></div>
+<div><b id="s3"></b><span>batch requests turned away and retried</span></div>
 </div>
 </div>
 <div class="ctl">
@@ -574,7 +632,7 @@ const presets=[
 {id:'budget',name:'prometheus-budget',sub:'running load from Prometheus',why:'Turns pool load into a budget D and sends max_SYS × (D − baseline) new requests. Prometheus readings arrive late, so it overshoots as the spike starts and holds back after it ends. Set max_concurrency above what a pod really serves and the gate never closes.'},
 {id:'query',name:'prometheus-query',sub:'your own PromQL',why:'Uses the operator sample query, 1 − clamp_max(waiting / 5, 1), so the budget only drops once requests start to wait in vLLM. Easy to tune, but it inherits the Prometheus delay.'},
 {id:'scrape',name:'endpoint-scrape',sub:'reads pod /metrics directly',why:'No Prometheus. It reads vLLM\'s waiting queue at every scrape and opens or closes for the whole pool, so it reacts within one scrape, once requests have started to wait.'},
-{id:'constant',name:'constant',sub:'always open',why:'No throttling: every worker stays busy. During the spike the pool runs past capacity and the router sheds batch requests, which go back on the PostgreSQL queue for retry.'}];
+{id:'constant',name:'constant',sub:'always open',why:'No throttling: every worker stays busy. During the spike the pool runs past capacity and the router turns batch requests away with 429, and they go back on the PostgreSQL queue for retry.'}];
 let mode='budget';
 $('presets').innerHTML=presets.map(p=>`<button type="button" role="radio" data-m="${p.id}" aria-checked="${p.id==mode}">${p.name}<small>${p.sub}</small></button>`).join('');
 const svg=$('sim'),N=120,PODS=3,PER=20,CAP=PODS*PER;
@@ -651,9 +709,9 @@ $('dots').innerHTML=ids.map((id,k)=>`<circle class="dot" r="4.5" fill="${id=='p7
 <script>
 // Story simulation core: deterministic, dt = 0.1s.
 function makeStory(opt){
-const TOTAL=2000,CAP=60,W=55,DT=0.1,LAG=12,RATE=0.16;
+const TOTAL=2000,CAP=60,W=55,DT=0.1,LAG=12,RATE=0.16,BAND=24;
 const s={t:0,submitted:0,queued:0,retry:[],routerB:[],podsB:0,I:0,waitI:0,resPend:0,done:0,errors:0,expiredErr:0,
-owner:'none',epoch:0,leaseLeft:0,status:'validating',sat:0,gateOpen:0,hist:[],shed:0,evicted:0,retries:0,
+owner:'none',epoch:0,leaseLeft:0,status:'validating',sat:0,gateOpen:0,hist:[],shed:0,evicted:0,inflight:0,nextEvict:0,retries:0,
 deadline:opt.tight?36:80,ev:[],finT:null,acc:{fin:0,err:0},crashed:false,resumedAt:null};
 function demand(t){return 12+5*Math.sin(t/2)+(opt.spike?62*Math.exp(-(((t-18.5)/2.6)**2)):0)}
 function retryN(){return s.retry.reduce((a,r)=>a+r.n,0)}
@@ -673,10 +731,14 @@ function step(){const t=s.t;s.ev=[];
  const e=nf*0.012+s.acc.err;const ne=Math.floor(e);s.acc.err=e-ne;
  s.resPend+=nf-ne;s.errors+=ne;if(ne)s.ev.push('badreq');
  const D=demand(t);s.I=Math.min(Math.round(D),CAP-s.podsB);s.waitI=Math.max(0,Math.round(D)-s.I);
+ // in-flight eviction (flowControl.enableEviction): chat is blocked, so cut off running batch,
+ // lowest priority and newest first, a few per decision, then wait for the freed capacity to show
+ if(opt.evict&&s.waitI>0&&s.podsB>0&&t>=s.nextEvict){const k=Math.min(s.podsB,s.waitI,4);s.podsB-=k;s.retry.push({n:k,ready:t+2});s.inflight+=k;s.retries+=k;s.nextEvict=t+0.4;s.ev.push('inflight');
+  s.I=Math.min(Math.round(D),CAP-s.podsB);s.waitI=Math.max(0,Math.round(D)-s.I)}
  s.sat=Math.min(1,(s.I+s.podsB+s.waitI)/CAP);
  // collect results into checkpoints when a processor owns the job
  if(s.owner!='none'&&s.resPend>0){const c=Math.min(s.resPend,30);s.resPend-=c;s.done+=c;if(c)s.ev.push('ckpt')}
- // router: admit queued batch while not saturated, else evict on TTL
+ // router: dispatch queued batch while not saturated; a request that waits past its queue TTL gets 429
  for(const r of s.routerB)r.age+=DT;
  if(s.sat<1){let room=CAP-s.I-s.podsB-s.waitI;while(room>0&&s.routerB.length){const r=s.routerB[0];const k=Math.min(r.n,room);r.n-=k;room-=k;s.podsB+=k;if(!r.n)s.routerB.shift()}}
  const keep=[];for(const r of s.routerB){if(s.sat>=1&&r.age>1.2){s.retry.push({n:r.n,ready:t+2});s.evicted+=r.n;s.retries+=r.n;s.ev.push('evict')}else keep.push(r)}s.routerB=keep;
@@ -687,7 +749,7 @@ function step(){const t=s.t;s.ev=[];
  const bud=1-Math.min(L,CAP)/CAP;s.gateOpen=bud>0.05?bud-0.05:0;
  if(!terminal&&s.queued>0){const inflight=s.podsB+routerN();let n=Math.min(s.queued,Math.round(CAP*s.gateOpen),W-inflight,15);
   if(n>0){s.queued-=n;
-   if(s.sat>=1){s.retry.push({n,ready:t+2});s.shed+=n;s.retries+=n;s.ev.push('shed')}
+   if(s.sat>=1&&routerN()+n>BAND){s.retry.push({n,ready:t+2});s.shed+=n;s.retries+=n;s.ev.push('shed')}
    else{s.routerB.push({n,age:0});s.ev.push('send')}}}
  // deadline
  if(!terminal&&t>=s.deadline){s.expiredErr=s.queued+retryN()+routerN()+s.podsB+s.resPend;s.errors+=s.expiredErr;s.queued=0;s.retry=[];s.routerB=[];s.podsB=0;s.resPend=0;s.status='expired';s.finT=t;s.ev.push('expire')}
@@ -735,7 +797,7 @@ for(const d of ['M216 165H230','M258 165H287','M541 176H578','M800 110H818','M13
 
 const phases=[[0,'The job lands in the queue'],[5,'Idle GPUs fill with batch work'],[13,'Chat spikes and batch steps aside'],[24,'A processor dies and the job resumes'],[32,'The deadline gets closer'],[42,'The job finishes']];
 $('phases').innerHTML=phases.map((p,i)=>`<button type="button" role="tab" data-i="${i}">${i+1}. ${p[1]}</button>`).join('');
-const opts=()=>({spike:$('oSpike').checked,crash:$('oCrash').checked,tight:$('oTight').checked});
+const opts=()=>({spike:$('oSpike').checked,crash:$('oCrash').checked,tight:$('oTight').checked,evict:$('oEvict').checked});
 let s,parts=[],toasts=[],playing=!reduce,acc=0,last=0;
 function reset(to){s=makeStory(opts());parts=[];toasts=[];while(s.t<to-1e-6)s.step();render()}
 function toast(x,y,str){toasts.push({x,y,str,life:2.6})}
@@ -744,8 +806,9 @@ function events(prev){const e=s.ev;const py=k=>36+k*89+46;
  if(e.includes('submit'))part(131,312,116,240,'pk',0.7);
  if(e.includes('send'))part(258,165,300,188,'pk',0.6);
  if(s.podsB>prev.podsB)part(540,188,590,py(Math.floor(Math.random()*3)),'pk',0.7);
- if(e.includes('shed')){part(300,188,200,200,'rk',1);if(!toasts.some(t=>t.k=='shed')){toast(300,300,'Saturated: new batch rejected at admission, back to the queue');toasts[toasts.length-1].k='shed'}}
- if(e.includes('evict')){part(420,188,200,230,'rk',1.1);if(!toasts.some(t=>t.k=='ev')){toast(300,300,'Waited too long in the router: evicted, retried with backoff');toasts[toasts.length-1].k='ev'}}
+ if(e.includes('shed')){part(300,188,200,200,'rk',1);if(!toasts.some(t=>t.k=='shed')){toast(300,300,'Batch band full: 429, back to the queue');toasts[toasts.length-1].k='shed'}}
+ if(e.includes('evict')){part(420,188,200,230,'rk',1.1);if(!toasts.some(t=>t.k=='ev')){toast(300,300,'Waited past its queue TTL in the router: 429, retried with backoff');toasts[toasts.length-1].k='ev'}}
+ if(e.includes('inflight')){for(let k=0;k<3;k++)part(600,py(k),200,230,'rk',1.1);toast(560,300,'Eviction on: running batch cut off (429 evicted), chat starts')}
  if(e.includes('ckpt'))part(800,py(Math.floor(Math.random()*3)),834,116,'pk',0.6);
  if(e.includes('badreq')){part(800,py(1),834,180,'ek',0.8);toast(600,300,'Bad request: goes to the error file, not retried')}
  if(e.includes('crash'))toast(30,300,'Processor A lost');
@@ -763,7 +826,7 @@ function render(){
  iDots.forEach((d,i)=>d.style.opacity=i<s.waitI?1:0);
  const rn=s.routerN();bDots.forEach((d,i)=>d.style.opacity=i<Math.ceil(rn/2)?1:0);
  satBar.setAttribute('width',252*s.sat);satBar.setAttribute('class',s.sat>=1?'sat hot':'sat');
- satTxt.textContent='saturation '+s.sat.toFixed(2);holTxt.textContent=s.sat>=1?'Paused: chat first, batch shed':'';
+ satTxt.textContent='saturation '+s.sat.toFixed(2);holTxt.textContent=s.inflight?'Running batch evicted: '+fmt(s.inflight):s.sat>=1?'Paused: chat first, batch waits':'';
  let I=s.I,Bt=s.podsB;for(let k=0;k<3;k++){const i=Math.min(20,Math.round(I/(3-k))),b=Math.min(20-i,Math.round(Bt/(3-k)));I-=i;Bt-=b;
   pods[k].forEach((r,j)=>r.setAttribute('class',j<i?'sl0 si':j<i+b?'sl0 sb':'sl0'))}
  dTxt.textContent=fmt(s.done);dBar.setAttribute('width',136*s.done/2000);
@@ -789,7 +852,7 @@ function narr(i){const o=opts();
  const N=[
  ['The job lands in the queue','The processor reads your input file and writes all 2,000 requests to a PostgreSQL queue in one go. Each request carries a deadline from the job\'s completion window, and the queue hands them out earliest deadline first. Processor A takes a lease on the job.','From the resumable-jobs design and the llm-d-async SQL transport docs.'],
  ['Idle GPUs fill with batch work','The gate sees spare capacity, so llm-d-async sends batch requests to the router under the batch-sheddable objective at priority -1. Each result is checkpointed to object storage as soon as it arrives.','From the flow-control setup guide.'],
- o.spike?['Chat spikes and batch steps aside','Chat traffic jumps and the router serves the priority-100 band first. When saturation reaches 1.0 it pauses dispatch, rejects new batch requests at admission and evicts batch requests that waited too long in its queue. Batch already on a model server finishes, and every slot that frees goes to chat. Rejected work returns to PostgreSQL and retries with exponential backoff. The gate reads Prometheus a little late, so the router catches the overshoot.','From the flow-control guide, scenario 3, and the llm-d-async retry rules.']:['No chat spike','With the spike turned off, batch keeps the spare capacity and nothing is shed. Turn the spike back on to see backpressure.',''],
+ o.spike?(o.evict?['Chat spikes and running batch is evicted','Chat traffic jumps and the router serves the priority-100 band first. With enableEviction on, it also cuts off batch that is already running while chat waits: lowest priority first, then the most recently started, a couple at a time, each ended with a 429 that says evicted. It waits until the freed capacity shows in its metrics before it evicts more. The partial work is lost, and llm-d-async retries the request from the start until its deadline. Here the gate had already slowed batch, so only a few running requests are cut off.','From llm-d-router flow control (reclamation.go, eviction/) and the llm-d-async retry rules.']:['Chat spikes and batch steps aside','Chat traffic jumps and the router serves the priority-100 band first. At saturation 1.0 it stops dispatching batch: new batch requests wait in the batch band, and if the band is full, or a request waits past its queue TTL, the router answers 429. Batch already on a model server finishes, because eviction of running requests is off by default. Each 429 goes back to PostgreSQL and retries with exponential backoff. The gate reads Prometheus a little late, so the router catches the overshoot.','From llm-d-router flow control (admission.go, processor.go) and the llm-d-async retry rules.']):['No chat spike','With the spike turned off, batch keeps the spare capacity and nothing is shed. Turn the spike back on to see backpressure.',''],
  o.crash?['A processor dies and the job resumes','Processor A disappears. The dispatcher keeps working from PostgreSQL, so inference continues and results wait in the result queue. When A\'s lease runs out (5 minutes by default), batch-gc requeues the job with a new epoch. Processor B skips every checkpointed request and re-sends the rest with the same IDs; duplicate results are dropped when they are committed. If a dispatcher dies instead, a peer takes its queue partitions after 30 seconds and resends what it had in flight.','From the resumable-jobs design and the SQL transport docs.']:['No crash this time','Processor A keeps its lease and renews it every half interval. Turn on Crash a processor to watch a resume.',''],
  o.tight?['The deadline arrives first','The completion window runs out with work still queued. Requests past their deadline come back as DEADLINE_EXCEEDED, still-pending requests are cancelled, and the job ends as expired, keeping every result it already checkpointed.','From the llm-d-async retry rules and the batch dispatcher\'s cancel path.']:['The deadline gets closer','Each request tells the router how long is left before the job\'s deadline, in x-llm-d-slo-ttft-ms, and the batch band orders by that deadline, so the most urgent work goes first. Rate limits and server errors are retried until the deadline; a bad request goes straight to the error file.','From the flow-control guide and the llm-d-async error categories.'],
  s&&s.status=='expired'?['The job ends as expired','The output file holds every result that made it, and the error file covers the rest, so output lines plus error lines always equal the number of requests.','']:['The job finishes','Once the last result is in, the processor streams the checkpoints into one output file plus an error file, so output lines plus error lines always equal the number of requests. The job is completed.','From the resumable-jobs design.']];
@@ -804,7 +867,7 @@ function frame(ts){const dt=Math.min(0.1,(ts-last)/1000||0);last=ts;
 $('sPlay').addEventListener('click',()=>{playing=!playing;$('sPlay').textContent=playing?'Pause':'Play'});
 $('sRestart').addEventListener('click',()=>reset(0));
 $('phases').addEventListener('click',e=>{const b=e.target.closest('button');if(b)reset(phases[+b.dataset.i][0]+0.5)});
-for(const id of ['oSpike','oCrash','oTight'])$(id).addEventListener('change',()=>reset(0));
+for(const id of ['oSpike','oCrash','oTight','oEvict'])$(id).addEventListener('change',()=>reset(0));
 $('sPlay').textContent=playing?'Pause':'Play';
 reset(reduce?14:0);requestAnimationFrame(frame);
 }
