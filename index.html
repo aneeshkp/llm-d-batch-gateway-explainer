@@ -180,6 +180,7 @@ button.btn.p{background:var(--pink);color:#fff}
 ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft)}ul.ev b{color:var(--ink)}
 #evict .qref h3{margin-top:0}
 #evict .gates td:first-child{white-space:normal;overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:13px}#evict .gates td{font-size:14px}
+.qlim td:first-child{white-space:nowrap;font-weight:600}.qlim td{font-size:14.5px}@media(max-width:700px){.qlim td:first-child{white-space:normal}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -269,6 +270,14 @@ ul.ev{padding-left:20px;margin:8px 0 18px}ul.ev li{margin:6px 0;color:var(--soft
 <div class="card"><h3>2. Waited past its queue TTL</h3><p>While saturation stays at 1.0, chat goes first and batch waits in its band. A request that waits longer than its queue TTL gets 429 <code>rejected-ttl-expired</code>, or 503 <code>rejected-no-endpoints</code> if the pool has no endpoints. The TTL comes from the band's <code>defaultRequestTTL</code>, else the global one (60s by default).</p></div>
 <div class="card"><h3>3. Evicted while running</h3><p>Only with <code>enableEviction: true</code>. When chat is blocked by saturation, the router cuts off batch that is already generating on a model server. Envoy resets the connection, the server aborts the request and frees its KV cache, and the client gets 429 <code>evicted</code>. The tokens generated so far are lost, though the prompt's KV cache may survive for a while (below).</p></div>
 </div>
+<h3 style="margin-top:28px">How much can wait, and for how long</h3>
+<table class="diff qlim"><thead><tr><th>Where</th><th>Limit and default</th><th>When it is hit</th></tr></thead><tbody>
+<tr><td>Router, per priority band</td><td><code>maxRequests</code> 5,000 and <code>maxBytes</code> 1 GB of request bodies. Global <code>maxRequests</code> and <code>maxBytes</code> across bands have no limit by default.</td><td>429 <code>rejected-saturated</code></td></tr>
+<tr><td>Router, time in queue</td><td><code>defaultRequestTTL</code> 60s, globally or per band; <code>noEndpointRequestTTL</code> 60s while the pool has no endpoints. Expired requests are swept every second.</td><td>429 <code>rejected-ttl-expired</code></td></tr>
+<tr><td>vLLM, running</td><td><code>--max-num-seqs</code> (256 on most GPUs, 1,024 on H100 class and larger) and free KV cache blocks; <code>--max-num-batched-tokens</code> caps tokens per step.</td><td>The request waits in vLLM's queue</td></tr>
+<tr><td>vLLM, waiting</td><td>No limit by default. <code>--max-num-queued-reqs</code> and <code>--max-num-queued-tokens</code> add one.</td><td>503, which llm-d-async retries</td></tr>
+</tbody></table>
+<p class="note">The router only sends work when its saturation detector says the pool has room, so in practice the waiting happens in the router's bands, and vLLM's own queue stays short.</p>
 <div class="qref">
 <div>
 <h3>How the router picks what to evict</h3>
